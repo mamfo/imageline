@@ -1,4 +1,3 @@
-import AppKit
 import Foundation
 
 enum AppVersion {
@@ -21,12 +20,15 @@ struct ReleaseInfo {
 }
 
 enum UpdateCheckError: LocalizedError {
+    case network
     case noRelease
     case http(Int)
     case invalidResponse
 
     var errorDescription: String? {
         switch self {
+        case .network:
+            return "Não foi possível contactar o GitHub. Verifique a ligação à Internet e tente novamente."
         case .noRelease:
             return "Ainda não há versões publicadas no GitHub."
         case .http(let status):
@@ -37,9 +39,11 @@ enum UpdateCheckError: LocalizedError {
     }
 }
 
-/// Checks the public GitHub Releases feed for a newer version. No third-party
-/// framework is needed: GitHub's "latest release" endpoint returns everything
-/// required (version tag, release page, ZIP asset and release notes).
+/// Checks the public GitHub Releases feed for a newer version.
+///
+/// The request is made with the system `curl` tool. That keeps the app free of
+/// third-party dependencies and works consistently in the unsigned, locally
+/// built app on every macOS version, without App Transport Security surprises.
 enum UpdateChecker {
     static let repositorySlug = "mamfo/imageline"
     static let releasesPageURL = URL(string: "https://github.com/\(repositorySlug)/releases/latest")!
@@ -49,35 +53,66 @@ enum UpdateChecker {
     }
 
     static func check(completion: @escaping (Result<ReleaseInfo, Error>) -> Void) {
-        var request = URLRequest(url: latestReleaseAPI)
-        request.httpMethod = "GET"
-        request.timeoutInterval = 15
-        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        request.setValue("Imageline/\(AppVersion.current) (macOS)", forHTTPHeaderField: "User-Agent")
-        request.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/curl")
+        process.arguments = [
+            "-sS",
+            "--max-time", "15",
+            "-H", "Accept: application/vnd.github+json",
+            "-H", "User-Agent: Imageline/\(AppVersion.current) (macOS)",
+            "-H", "X-GitHub-Api-Version: 2022-11-28",
+            "-w", "\n%{http_code}",
+            latestReleaseAPI.absoluteString
+        ]
 
-        URLSession.shared.dataTask(with: request) { data, response, error in
-            let outcome: Result<ReleaseInfo, Error>
+        let output = Pipe()
+        process.standardOutput = output
+        process.standardError = Pipe()
 
-            if let error {
-                outcome = .failure(error)
-            } else if let http = response as? HTTPURLResponse, http.statusCode == 404 {
-                outcome = .failure(UpdateCheckError.noRelease)
-            } else if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-                outcome = .failure(UpdateCheckError.http(http.statusCode))
-            } else if let data, let release = parseRelease(data) {
-                outcome = .success(release)
-            } else {
-                outcome = .failure(UpdateCheckError.invalidResponse)
-            }
-
+        process.terminationHandler = { finished in
+            let data = output.fileHandleForReading.readDataToEndOfFile()
+            let outcome = interpretResponse(data: data, terminationStatus: finished.terminationStatus)
             DispatchQueue.main.async {
                 completion(outcome)
             }
-        }.resume()
+        }
+
+        do {
+            try process.run()
+        } catch {
+            DispatchQueue.main.async {
+                completion(.failure(UpdateCheckError.network))
+            }
+        }
     }
 
-    private static func parseRelease(_ data: Data) -> ReleaseInfo? {
+    /// Splits curl's `-w "\n%{http_code}"` trailer from the JSON body and maps
+    /// the response to a `ReleaseInfo` or a friendly error.
+    private static func interpretResponse(data: Data, terminationStatus: Int32) -> Result<ReleaseInfo, Error> {
+        guard terminationStatus == 0 else {
+            return .failure(UpdateCheckError.network)
+        }
+        guard let text = String(data: data, encoding: .utf8) else {
+            return .failure(UpdateCheckError.invalidResponse)
+        }
+        var lines = text.components(separatedBy: "\n")
+        guard let statusLine = lines.popLast(), let status = Int(statusLine.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+            return .failure(UpdateCheckError.invalidResponse)
+        }
+        if status == 404 {
+            return .failure(UpdateCheckError.noRelease)
+        }
+        guard (200...299).contains(status) else {
+            return .failure(UpdateCheckError.http(status))
+        }
+        let body = Data(lines.joined(separator: "\n").utf8)
+        guard let release = parseRelease(body) else {
+            return .failure(UpdateCheckError.invalidResponse)
+        }
+        return .success(release)
+    }
+
+    static func parseRelease(_ data: Data) -> ReleaseInfo? {
         guard
             let object = try? JSONSerialization.jsonObject(with: data),
             let json = object as? [String: Any],
