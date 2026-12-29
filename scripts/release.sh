@@ -60,7 +60,7 @@ fi
 ASSET="$ROOT/dist/Imageline-${VERSION}-macOS-universal.zip"
 
 if [ "$CAN_PUBLISH" = "1" ]; then
-    echo "▸ A compilar a app universal para a release $TAG…"
+    echo "▸ A compilar a app universal para a release ${TAG}…"
     UNIVERSAL=1 "$ROOT/scripts/build_app.sh" >/dev/null
 fi
 
