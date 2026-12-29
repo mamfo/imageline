@@ -117,12 +117,12 @@ final class SidebarView: FlippedView {
         if model.hasPhoto {
             let photoY: CGFloat = 4
             let photoHeight: CGFloat = 108
-            let drawingY = photoY + photoHeight + 20
-            let printY = drawingY + DrawingControlsView.height + 20
+            let drawingY = photoY + photoHeight + 18
+            let printY = drawingY + DrawingControlsView.height + 18
             photoCard.frame = NSRect(x: x, y: photoY, width: contentWidth, height: photoHeight)
             drawingControls.frame = NSRect(x: x, y: drawingY, width: contentWidth, height: DrawingControlsView.height)
             printControls.frame = NSRect(x: x, y: printY, width: contentWidth, height: PrintControlsView.height)
-            documentHeight = printY + PrintControlsView.height + 18
+            documentHeight = printY + PrintControlsView.height + 16
         } else {
             guideCard.frame = NSRect(x: x, y: 4, width: contentWidth, height: guideHeight)
             documentHeight = 4 + guideHeight + 24
@@ -396,11 +396,14 @@ private final class GuideCardView: FlippedView {
 // MARK: - Drawing controls
 
 final class DrawingControlsView: FlippedView {
-    static let height: CGFloat = 207
+    static let height: CGFloat = 238
 
     private let model: AppModel
     private let sectionLabel = makeLabel("DESENHO", font: uiFont(10.5, weight: .bold), color: Palette.secondaryInk)
     private let resetButton = DesignButton(title: "Repor", style: .ghost, fontSize: 11, onClick: {})
+    private let focusTitle = makeLabel("Apenas pessoas e animais", font: uiFont(12.5, weight: .medium), color: Palette.ink)
+    private let focusSubtitle = makeLabel("Ignora o fundo da fotografia", font: uiFont(10.5, weight: .regular), color: Palette.faintInk)
+    private let focusSwitch = FocusSwitchView()
     private let detailSlider: LabeledSliderView
     private let smoothnessSlider: LabeledSliderView
     private let cleanupSlider: LabeledSliderView
@@ -417,16 +420,24 @@ final class DrawingControlsView: FlippedView {
         self.cleanupSlider = LabeledSliderView(title: "Limpeza", range: LineArtSettings.cleanupRange, step: 0.01) { [weak model] value in
             model?.updateSetting(\.cleanup, to: value)
         }
-        let footnoteText = "Mais detalhe acrescenta pormenores; mais limpeza remove riscos e ilhas pequenas."
+        let footnoteText = "Mais detalhe acrescenta pormenores; limpeza remove ruído."
         self.footnote = makeWrappedLabel(footnoteText, font: uiFont(10.5), color: Palette.faintInk, lineSpacing: 2)
         super.init(frame: .zero)
 
         resetButton.onClick = { [weak model] in model?.resetAdjustments() }
-        resetButton.toolTip = "Repor o detalhe, a suavidade e a limpeza"
+        resetButton.toolTip = "Repor o detalhe, a suavidade, a limpeza e o foco"
         resetButton.setAccessibilityLabel("Repor ajustes de desenho")
+
+        focusSwitch.isOn = model.settings.focusOnSubjects
+        focusSwitch.onChange = { [weak model] enabled in
+            model?.setFocusOnSubjects(enabled)
+        }
 
         addSubview(sectionLabel)
         addSubview(resetButton)
+        addSubview(focusTitle)
+        addSubview(focusSubtitle)
+        addSubview(focusSwitch)
         addSubview(detailSlider)
         addSubview(smoothnessSlider)
         addSubview(cleanupSlider)
@@ -439,6 +450,7 @@ final class DrawingControlsView: FlippedView {
 
     func refresh() {
         let settings = model.settings
+        focusSwitch.isOn = settings.focusOnSubjects
         detailSlider.configure(value: settings.detail, text: Fmt.percent(settings.detail))
         smoothnessSlider.configure(value: settings.smoothness, text: Fmt.percent(settings.smoothness))
         cleanupSlider.configure(value: settings.cleanup, text: Fmt.percent(settings.cleanup))
@@ -449,18 +461,22 @@ final class DrawingControlsView: FlippedView {
         sectionLabel.frame = NSRect(x: 0, y: 1, width: 120, height: 14)
         resetButton.frame = NSRect(x: bounds.width - 58, y: -5, width: 60, height: 26)
 
+        focusTitle.frame = NSRect(x: 0, y: 25, width: max(80, bounds.width - 48), height: 16)
+        focusSubtitle.frame = NSRect(x: 0, y: 42, width: max(80, bounds.width - 48), height: 14)
+        focusSwitch.frame = NSRect(x: bounds.width - 40, y: 29, width: 40, height: 22)
+
         let sliderWidth = bounds.width
-        detailSlider.frame = NSRect(x: 0, y: 24, width: sliderWidth, height: LabeledSliderView.height)
-        smoothnessSlider.frame = NSRect(x: 0, y: 74, width: sliderWidth, height: LabeledSliderView.height)
-        cleanupSlider.frame = NSRect(x: 0, y: 124, width: sliderWidth, height: LabeledSliderView.height)
-        footnote.frame = NSRect(x: 0, y: 174, width: sliderWidth, height: 30)
+        detailSlider.frame = NSRect(x: 0, y: 68, width: sliderWidth, height: LabeledSliderView.height)
+        smoothnessSlider.frame = NSRect(x: 0, y: 117, width: sliderWidth, height: LabeledSliderView.height)
+        cleanupSlider.frame = NSRect(x: 0, y: 166, width: sliderWidth, height: LabeledSliderView.height)
+        footnote.frame = NSRect(x: 0, y: 210, width: sliderWidth, height: 28)
     }
 }
 
 // MARK: - Print controls
 
 final class PrintControlsView: FlippedView {
-    static let height: CGFloat = 202
+    static let height: CGFloat = 180
 
     private let model: AppModel
     private let sectionLabel = makeLabel("IMPRESSÃO", font: uiFont(10.5, weight: .bold), color: Palette.secondaryInk)
@@ -479,7 +495,7 @@ final class PrintControlsView: FlippedView {
         self.lineWidthSlider = LabeledSliderView(title: "Espessura da linha", range: LineArtSettings.lineWidthRange, step: 0.1) { [weak model] value in
             model?.updateSetting(\.lineWidthMM, to: value)
         }
-        self.footnote = makeWrappedLabel("O SVG inclui uma margem livre de 6 mm à volta da peça.", font: uiFont(10.5), color: Palette.faintInk, lineSpacing: 2)
+        self.footnote = makeLabel("O SVG inclui uma margem livre de 6 mm à volta da peça.", font: uiFont(10.5), color: Palette.faintInk)
         super.init(frame: .zero)
 
         addSubview(sectionLabel)
@@ -509,14 +525,14 @@ final class PrintControlsView: FlippedView {
     override func layout() {
         super.layout()
         sectionLabel.frame = NSRect(x: 0, y: 1, width: 120, height: 14)
-        widthSlider.frame = NSRect(x: 0, y: 24, width: bounds.width, height: LabeledSliderView.height)
-        lineWidthSlider.frame = NSRect(x: 0, y: 74, width: bounds.width, height: LabeledSliderView.height)
+        widthSlider.frame = NSRect(x: 0, y: 22, width: bounds.width, height: LabeledSliderView.height)
+        lineWidthSlider.frame = NSRect(x: 0, y: 70, width: bounds.width, height: LabeledSliderView.height)
 
-        dimensionsRow.frame = NSRect(x: 0, y: 126, width: bounds.width, height: 34)
+        dimensionsRow.frame = NSRect(x: 0, y: 118, width: bounds.width, height: 34)
         dimensionsCaption.frame = NSRect(x: 12, y: 9, width: 110, height: 16)
         dimensionsValue.frame = NSRect(x: bounds.width - 190, y: 8, width: 178, height: 17)
 
-        footnote.frame = NSRect(x: 0, y: 170, width: bounds.width, height: 30)
+        footnote.frame = NSRect(x: 0, y: 159, width: bounds.width, height: 15)
     }
 }
 

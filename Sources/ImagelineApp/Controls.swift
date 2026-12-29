@@ -409,6 +409,82 @@ final class InfoPillView: FlippedView {
     }
 }
 
+// MARK: - Focus switch
+
+/// Small terracotta switch matching the sliders. Used for the
+/// "Apenas pessoas e animais" option.
+final class FocusSwitchView: NSControl {
+    var isOn: Bool = true {
+        didSet {
+            if oldValue != isOn {
+                needsDisplay = true
+            }
+        }
+    }
+    var onChange: ((Bool) -> Void)?
+
+    override var isFlipped: Bool { true }
+    override var acceptsFirstResponder: Bool { true }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        setAccessibilityRole(.checkBox)
+        setAccessibilityLabel("Apenas pessoas e animais")
+        toolTip = "Quando ativo, o fundo é ignorado e só as pessoas e os animais são desenhados."
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let track = bounds.insetBy(dx: 0.5, dy: 0.5)
+        let path = NSBezierPath(roundedRect: track, xRadius: track.height / 2, yRadius: track.height / 2)
+        (isOn ? Palette.accent : Palette.ink.withAlphaComponent(0.16)).setFill()
+        path.fill()
+
+        let knobDiameter = bounds.height - 6
+        let knobX = isOn ? bounds.width - 3 - knobDiameter : 3
+        let knobRect = NSRect(x: knobX, y: 3, width: knobDiameter, height: knobDiameter)
+
+        NSGraphicsContext.saveGraphicsState()
+        let shadow = NSShadow()
+        shadow.shadowColor = NSColor.black.withAlphaComponent(0.22)
+        shadow.shadowBlurRadius = 3
+        shadow.shadowOffset = NSSize(width: 0, height: -1)
+        shadow.set()
+        NSColor.white.setFill()
+        NSBezierPath(ovalIn: knobRect).fill()
+        NSGraphicsContext.restoreGraphicsState()
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        toggle()
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if event.keyCode == 49 || event.keyCode == 36 {
+            toggle()
+        } else {
+            super.keyDown(with: event)
+        }
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        toggle()
+        return true
+    }
+
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: .pointingHand)
+    }
+
+    private func toggle() {
+        isOn.toggle()
+        onChange?(isOn)
+    }
+}
+
 // MARK: - Lines / Original toggle
 
 final class ViewToggleView: FlippedView {

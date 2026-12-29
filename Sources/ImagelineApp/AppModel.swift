@@ -107,6 +107,9 @@ final class AppModel {
 
     private var pendingWork: DispatchWorkItem?
     private var generationToken = UUID()
+    /// Cached Vision subject isolation for the current photo. Slider changes
+    /// reuse it; it is cleared when another photo is imported.
+    private var subjectAnalysis: SubjectAnalysis?
 
     private func notify() {
         onStateChange?()
@@ -136,6 +139,7 @@ final class AppModel {
             generationToken = UUID()
             photo = loaded
             artwork = nil
+            subjectAnalysis = nil
             showOriginal = false
             isGenerating = false
             scheduleRegeneration(immediate: true)
@@ -169,6 +173,14 @@ final class AppModel {
         scheduleRegeneration()
     }
 
+    func setFocusOnSubjects(_ enabled: Bool) {
+        guard settings.focusOnSubjects != enabled else { return }
+        settings.focusOnSubjects = enabled
+        if photo != nil {
+            scheduleRegeneration()
+        }
+    }
+
     func setShowOriginal(_ value: Bool) {
         guard showOriginal != value else { return }
         showOriginal = value
@@ -188,11 +200,27 @@ final class AppModel {
         notify()
 
         let image = photo.image
+        // Read the cache on the main thread before dispatching. When focus is
+        // enabled for the first time, Vision runs once on the background queue
+        // and its mask is cached for all subsequent slider adjustments.
+        let cachedAnalysis = snapshot.focusOnSubjects ? subjectAnalysis : nil
+
         let work = DispatchWorkItem { [weak self] in
-            guard let self, self.generationToken == token else { return }
-            let result = LineArtist.generate(image: image, settings: snapshot)
+            guard let self else { return }
+            var analysis: SubjectAnalysis? = cachedAnalysis
+            if snapshot.focusOnSubjects, analysis == nil {
+                analysis = LineArtist.analyzeSubjects(image: image)
+            }
+            let result = LineArtist.generate(
+                image: image,
+                settings: snapshot,
+                subjectAnalysis: snapshot.focusOnSubjects ? analysis : nil
+            )
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.generationToken == token else { return }
+                if snapshot.focusOnSubjects, cachedAnalysis == nil {
+                    self.subjectAnalysis = analysis
+                }
                 self.artwork = result
                 self.isGenerating = false
                 self.notify()

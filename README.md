@@ -10,9 +10,14 @@ App nativa para macOS que transforma uma fotografia num desenho de linhas — um
 traço contínuo — e exporta o resultado em SVG. O objetivo é a impressão 3D: todas as
 linhas ficam ligadas entre si, pelo que o resultado é uma peça única, pronta a extrudar.
 
+**Foco em pessoas e animais (v1.1.0):** o fundo da fotografia é ignorado. A app deteta
+pessoas e animais com o framework Vision da Apple e desenha apenas esses sujeitos.
+
 ![Ecrã inicial do Imageline](docs/screenshot-inicio.png)
 
-![Fotografia convertida em linhas no Imageline](docs/screenshot-linhas.png)
+![Cão desenhado em linhas, com o fundo removido pelo foco em animais](docs/screenshot-linhas.png)
+
+![Pessoa e animal focados em conjunto; o fundo foi ignorado](docs/screenshot-foco.png)
 
 ---
 
@@ -61,6 +66,8 @@ O histórico de versões está em [CHANGELOG.md](CHANGELOG.md).
    **Ficheiro → Importar fotografia…** (⌘O), ou arraste um ficheiro para a janela.
    São aceites JPG, PNG, HEIC, TIFF e outros formatos suportados pelo macOS.
 2. **Ajuste o traço** no painel esquerdo:
+   - **Apenas pessoas e animais** (ligado por omissão) — ignora o fundo e desenha só
+     pessoas e animais. Desligue o interruptor para desenhar a fotografia inteira.
    - **Detalhe** — mais linhas e pormenores (45% é um bom ponto de partida).
    - **Suavidade** — curvas mais limpas e redondas.
    - **Limpeza** — remove riscos, ruído e ilhas pequenas.
@@ -112,10 +119,42 @@ sobreposições.
 
 ---
 
+## Foco em pessoas e animais
+
+Com **Apenas pessoas e animais** ligado (o modo por omissão), o pipeline começa por
+perceber o que está na fotografia e onde:
+
+1. **Deteção semântica** — classificação de imagem (`VNClassifyImageRequest`),
+   reconhecimento de animais (`VNRecognizeAnimalsRequest`) e deteção de corpos
+   humanos (`VNDetectHumanRectanglesRequest`). Decide se existem pessoas, animais
+   ou ambos.
+2. **Máscaras por instância** — `VNGenerateForegroundInstanceMaskRequest` separa
+   cada sujeito saliente do fundo (pessoas, gatos, cães, leões, morsas, etc.).
+3. **Seleção de instâncias** — quando a fotografia tem pessoas e objetos, só ficam
+   as instâncias que coincidem com uma pessoa (caixa de corpo ou máscara de
+   segmentação de pessoas) ou com um animal. Um carro, edifício ou paisagem ao lado
+   do sujeito é descartado. Se a fotografia tiver apenas animais, todas as
+   instâncias de primeiro plano são mantidas.
+4. **Máscara final** — a união das instâncias é expandida alguns píxeis (para incluir
+   pelos, cabelo e contornos) e os contornos fora dessa região são removidos antes
+   do traço.
+5. **Cache** — a análise é feita uma só vez por fotografia; os sliders de detalhe,
+   suavidade, limpeza e espessura reutilizam a máscara, pelo que continuam rápidos.
+
+Se não forem encontradas pessoas nem animais, a app não desenha nada e explica como
+resolver: escolher outra fotografia ou desligar **Apenas pessoas e animais**. Se os
+sujeitos forem demasiado pequenos ou invulgares para serem isolados, usa caixas de
+deteção como recurso de emergência ou pede para desligar o foco.
+
+Tudo acontece localmente no Mac; o Vision não envia nada para a rede.
+
+---
+
 ## Porque não há linhas soltas
 
-O pipeline em [`Sources/ImagelineCore`](Sources/ImagelineCore) foi desenhado de raiz
-para garantir um único traço fisicamente ligado:
+Depois de aplicada a máscara de assunto (quando o foco está ligado), o pipeline em
+[`Sources/ImagelineCore`](Sources/ImagelineCore) garante um único traço fisicamente
+ligado:
 
 1. **Extração de contornos** — a fotografia é convertida para tons de cinzento com
    contraste local, seguida de gradiente de Scharr, supressão de não-máximos
@@ -142,8 +181,10 @@ contorno é normalizado numa única região preenchida.
 
 ## Dicas para melhores resultados
 
-- **Assunto bem definido e fundo simples** funcionam melhor (retratos, animais,
-  objetos, silhuetas).
+- **Pessoas e animais bem visíveis** funcionam melhor. O modo de foco ignora o
+  fundo, mas os sujeitos devem ter tamanho razoável na fotografia.
+- Se quiser desenhar uma paisagem, um objeto ou uma fotografia sem pessoas nem
+  animais, desligue **Apenas pessoas e animais**.
 - **Fotografias com pouco contraste** tendem a gerar mais textura; reduza o
   **Detalhe** e aumente a **Limpeza**.
 - **Cabelo, flores e tecidos muito texturados** geram muitos pequenos contornos.
@@ -161,10 +202,15 @@ contorno é normalizado numa única região preenchida.
 
 - É arte de **contornos** (linhas de contorno), não sombreado tonal por tramas.
   Zonas sem variação de luminância não geram linhas.
+- O foco automático depende do Vision: pessoas e animais comuns (gatos, cães,
+  animais selvagens reconhecíveis) são detetados, mas sujeitos muito pequenos,
+  escondidos, de costas ou espécies invulgares podem não ser isolados. Nesses casos
+  a app avisa e pode desligar-se o foco.
+- Com o foco ligado, objetos dentro da silhueta do sujeito (roupa, câmara, flores
+  seguradas, mantas) fazem parte do sujeito e podem aparecer no desenho; o fundo
+  atrás deles é ignorado.
 - Não exporta STL diretamente; exporta SVG vetorial em milímetros, pronto a
   extrudar no software de modelação/slicer à sua escolha.
-- Não há remoção de fundo por IA; o fundo é tratado como parte da fotografia e
-  pode ser reduzido com o controlo **Limpeza** / **Detalhe**.
 - A app não está notarizada pela Apple (assinatura local *ad-hoc*).
 
 ---
@@ -214,7 +260,7 @@ Swift 6.4 no macOS 27).
 # Binário universal (Apple Silicon + Intel) para distribuição
 UNIVERSAL=1 ./scripts/build_app.sh
 
-# Verificações automáticas do motor (76 verificações, sem XCTest)
+# Verificações automáticas do motor (85 verificações, sem XCTest)
 swift run ImagelineChecks
 
 # Gerar o ícone (Pillow + iconutil)
@@ -240,6 +286,7 @@ Sources/
   ImagelineCore/         Motor independente da interface
     Geometry.swift       Vec2, segmentos, curvas, RDP, Catmull–Rom
     ImageProcessor.swift Cinzento, contraste local, Canny/Scharr, Zhang–Suen
+    SubjectIsolation.swift Deteção Vision de pessoas/animais e máscara de foco
     LineTracer.swift     Grafo, poda, pontes MST, traço de Euler, ligação
     LineArtist.swift     Definições, resultado e orquestração
     SVGExporter.swift    SVG em traço e contorno preenchido (CGPath.normalized)
@@ -250,7 +297,7 @@ Tests/ImagelineChecks/   Verificador sem dependências
 Resources/               Info.plist e ícone
 scripts/                 build_app.sh, release.sh e make_icon.py
 .github/workflows/       release.yml (build universal + GitHub Release)
-docs/                    Capturas de ecrã
+docs/                    Capturas de ecrã (início, linhas, foco)
 CHANGELOG.md             Histórico de versões
 ```
 

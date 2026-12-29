@@ -204,7 +204,7 @@ runCheck("polyline simplification removes collinear points") {
 // MARK: - Pipeline checks
 
 runCheck("synthetic photo becomes one connected path") {
-    let artwork = LineArtist.generate(image: makeSyntheticPhoto(), settings: LineArtSettings())
+    let artwork = LineArtist.generate(image: makeSyntheticPhoto(), settings: LineArtSettings(focusOnSubjects: false))
     expect(!artwork.isEmpty, "artwork should not be empty")
     expectEqual(artwork.curveCount, artwork.path.segments.count)
     expect(artwork.curveCount > 8, "expected a rich curve, got \(artwork.curveCount) segments")
@@ -221,7 +221,7 @@ runCheck("synthetic photo becomes one connected path") {
 }
 
 runCheck("stroke SVG is a single unfilled path") {
-    let artwork = LineArtist.generate(image: makeSyntheticPhoto(), settings: LineArtSettings())
+    let artwork = LineArtist.generate(image: makeSyntheticPhoto(), settings: LineArtSettings(focusOnSubjects: false))
     let svg = try SVGExporter.makeSVG(artwork: artwork, mode: .stroke)
     expect(svg.contains("<svg "), "missing svg root")
     expect(svg.contains("width=\"162mm\""), "sheet width should be 150 + 2×6 mm")
@@ -238,7 +238,7 @@ runCheck("stroke SVG is a single unfilled path") {
 }
 
 runCheck("print SVG is a filled outline") {
-    let artwork = LineArtist.generate(image: makeSyntheticPhoto(), settings: LineArtSettings())
+    let artwork = LineArtist.generate(image: makeSyntheticPhoto(), settings: LineArtSettings(focusOnSubjects: false))
     let svg = try SVGExporter.makeSVG(artwork: artwork, mode: .printOutline)
     expect(svg.contains("id=\"contorno-para-3d\""), "outline id missing")
     expect(svg.contains("fill=\"#1D1B18\""), "outline must be filled")
@@ -250,7 +250,7 @@ runCheck("print SVG is a filled outline") {
 }
 
 runCheck("SVG dimensions follow millimetre settings and aspect ratio") {
-    let settings = LineArtSettings(lineWidthMM: 1.5, widthMM: 200, marginMM: 8)
+    let settings = LineArtSettings(lineWidthMM: 1.5, widthMM: 200, marginMM: 8, focusOnSubjects: false)
     let artwork = LineArtist.generate(image: makeSyntheticPhoto(width: 600, height: 760), settings: settings)
     let svg = try SVGExporter.makeSVG(artwork: artwork, mode: .stroke)
     expect(svg.contains("width=\"216mm\""), "expected 216 mm width")
@@ -260,7 +260,7 @@ runCheck("SVG dimensions follow millimetre settings and aspect ratio") {
 }
 
 runCheck("blank photo is refused gracefully") {
-    let artwork = LineArtist.generate(image: makeBlankPhoto(), settings: LineArtSettings())
+    let artwork = LineArtist.generate(image: makeBlankPhoto(), settings: LineArtSettings(focusOnSubjects: false))
     expect(artwork.isEmpty, "blank photo must yield empty artwork")
     do {
         _ = try SVGExporter.makeSVG(artwork: artwork, mode: .stroke)
@@ -285,8 +285,8 @@ runCheck("settings are clamped to safe ranges") {
 
 runCheck("higher detail keeps at least as much line work") {
     let photo = makeSyntheticPhoto()
-    let low = LineArtist.generate(image: photo, settings: LineArtSettings(detail: 0.15, cleanup: 0.2))
-    let high = LineArtist.generate(image: photo, settings: LineArtSettings(detail: 0.85, cleanup: 0.2))
+    let low = LineArtist.generate(image: photo, settings: LineArtSettings(detail: 0.15, cleanup: 0.2, focusOnSubjects: false))
+    let high = LineArtist.generate(image: photo, settings: LineArtSettings(detail: 0.85, cleanup: 0.2, focusOnSubjects: false))
     expect(low.curveCount > 0, "low detail produced nothing")
     expect(high.curveCount > 0, "high detail produced nothing")
     expect(high.uniqueLength >= low.uniqueLength * 0.85, "high detail should not lose substantial line work")
@@ -294,11 +294,35 @@ runCheck("higher detail keeps at least as much line work") {
 
 runCheck("small images are handled and upscaled consistently") {
     let small = makeSyntheticPhoto(width: 180, height: 220)
-    let artwork = LineArtist.generate(image: small, settings: LineArtSettings())
+    let artwork = LineArtist.generate(image: small, settings: LineArtSettings(focusOnSubjects: false))
     expect(!artwork.isEmpty, "small photo should still trace")
     expect(artwork.workingWidth > 0 && artwork.workingHeight > 0, "working size should be valid")
     let svg = try SVGExporter.makeSVG(artwork: artwork, mode: .stroke)
     expect(svg.contains("<svg "), "SVG should be produced for small input")
+}
+
+runCheck("defaults focus only on people and animals") {
+    let defaults = LineArtSettings()
+    expect(defaults.focusOnSubjects, "subject focus must be on by default")
+    expectClose(defaults.lineWidthMM, 1.4)
+    expectClose(defaults.widthMM, 150)
+}
+
+runCheck("synthetic shapes are ignored when subject focus is on") {
+    let artwork = LineArtist.generate(image: makeSyntheticPhoto(), settings: LineArtSettings())
+    expect(artwork.isEmpty, "a photo without people or animals should yield no artwork in focus mode")
+    expectEqual(artwork.emptyReason, .noSubjectDetected)
+    expectEqual(artwork.focusKind, SubjectFocusKind.none)
+}
+
+runCheck("turning focus off restores whole-photo tracing") {
+    let artwork = LineArtist.generate(
+        image: makeSyntheticPhoto(),
+        settings: LineArtSettings(focusOnSubjects: false)
+    )
+    expect(!artwork.isEmpty, "with focus off the synthetic shapes should be traced")
+    expectEqual(artwork.emptyReason, EmptyArtworkReason.none)
+    expectEqual(artwork.focusKind, SubjectFocusKind.none)
 }
 
 // MARK: - Optional real-photo probe
@@ -321,30 +345,39 @@ if let photoPath = ProcessInfo.processInfo.environment["IMAGELINE_TEST_PHOTO"], 
     let detail = Double(ProcessInfo.processInfo.environment["IMAGELINE_DETAIL"] ?? "0.45") ?? 0.45
     let cleanup = Double(ProcessInfo.processInfo.environment["IMAGELINE_CLEANUP"] ?? "0.5") ?? 0.5
     let smoothness = Double(ProcessInfo.processInfo.environment["IMAGELINE_SMOOTH"] ?? "0.5") ?? 0.5
-    let settings = LineArtSettings(detail: detail, smoothness: smoothness, cleanup: cleanup)
+    let focus = (ProcessInfo.processInfo.environment["IMAGELINE_FOCUS"] ?? "1") != "0"
+    let settings = LineArtSettings(
+        detail: detail,
+        smoothness: smoothness,
+        cleanup: cleanup,
+        focusOnSubjects: focus
+    )
 
     for url in photoURLs {
         runCheck("photo probe: \(url.lastPathComponent)") {
             let photo = try ImageLoader.load(from: url)
-            let artwork = LineArtist.generate(image: photo.image, settings: settings)
-            expect(!artwork.isEmpty, "no lines were produced")
-            guard !artwork.isEmpty else { return }
+            let analysis = focus ? LineArtist.analyzeSubjects(image: photo.image) : nil
+            let artwork = LineArtist.generate(image: photo.image, settings: settings, subjectAnalysis: analysis)
             let stem = url.deletingPathExtension().lastPathComponent
+            if artwork.isEmpty {
+                let labels = analysis.map { "pessoa=\($0.hasPerson) animal=\($0.hasAnimal) estado=\($0.status)" } ?? "foco desligado"
+                print("  → \(stem): sem desenho (\(artwork.emptyReason)) · foco=\(artwork.focusKind) · \(labels)")
+                return
+            }
             let stroke = try SVGExporter.makeSVG(artwork: artwork, mode: .stroke)
             let outline = try SVGExporter.makeSVG(artwork: artwork, mode: .printOutline)
             try stroke.write(to: outputURL.appendingPathComponent("\(stem)-stroke.svg"), atomically: true, encoding: .utf8)
             try outline.write(to: outputURL.appendingPathComponent("\(stem)-3d.svg"), atomically: true, encoding: .utf8)
             renderPreviewPNG(artwork: artwork, to: outputURL.appendingPathComponent("\(stem)-preview.png"))
-            print(String(format: "  → %@: %.2fs, %d curves, %d bridges, %d base edges, %d trail edges, %d duplicates, %.1f mm of line, working %dx%d",
+            print(String(format: "  → %@: %.2fs, %d curves, %d bridges, %d base edges, %d trail edges, %d duplicate(s), %.1f mm of line, working %dx%d, foco=%@",
                          stem, artwork.durationSeconds, artwork.curveCount, artwork.bridgeCount, artwork.baseEdgeCount,
                          artwork.trailEdgeCount, artwork.duplicateEdgeCount, artwork.lineLengthMM,
-                         Int(artwork.workingWidth), Int(artwork.workingHeight)))
+                         Int(artwork.workingWidth), Int(artwork.workingHeight), String(describing: artwork.focusKind)))
             print("  → wrote \(outputURL.appendingPathComponent("\(stem)-stroke.svg").path)")
             print("  → wrote \(outputURL.appendingPathComponent("\(stem)-3d.svg").path)")
         }
     }
 }
-
 print("")
 if totalFailures == 0 {
     print("ImagelineChecks: \(totalChecks) verificações, 0 falhas.")

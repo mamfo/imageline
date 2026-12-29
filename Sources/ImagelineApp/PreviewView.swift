@@ -8,6 +8,7 @@ final class StatsRowView: FlippedView {
     private let firstPill = InfoPillView()
     private let secondPill = InfoPillView()
     private let thirdPill = InfoPillView()
+    private let focusPill = InfoPillView()
     private let updatingSpinner = NSProgressIndicator()
     private let updatingLabel = makeLabel("A atualizar…", font: uiFont(11.5, weight: .medium), color: Palette.secondaryInk)
 
@@ -17,6 +18,7 @@ final class StatsRowView: FlippedView {
         addSubview(firstPill)
         addSubview(secondPill)
         addSubview(thirdPill)
+        addSubview(focusPill)
 
         updatingSpinner.style = .spinning
         updatingSpinner.controlSize = .small
@@ -27,6 +29,78 @@ final class StatsRowView: FlippedView {
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    private func configureFocusPill(_ kind: SubjectFocusKind) {
+        switch kind {
+        case .none:
+            focusPill.isHidden = true
+        case .people:
+            focusPill.isHidden = false
+            focusPill.configure(
+                icon: "person.fill",
+                text: "Pessoas",
+                tint: Palette.accentDark,
+                background: Palette.accentSoft,
+                border: Palette.accent.withAlphaComponent(0.22)
+            )
+        case .animals:
+            focusPill.isHidden = false
+            focusPill.configure(
+                icon: "pawprint.fill",
+                text: "Animais",
+                tint: Palette.accentDark,
+                background: Palette.accentSoft,
+                border: Palette.accent.withAlphaComponent(0.22)
+            )
+        case .peopleAndAnimals:
+            focusPill.isHidden = false
+            focusPill.configure(
+                icon: "person.2.fill",
+                text: "Pessoas e animais",
+                tint: Palette.accentDark,
+                background: Palette.accentSoft,
+                border: Palette.accent.withAlphaComponent(0.22)
+            )
+        }
+    }
+
+    private func configureEmptyPill() {
+        let reason = model.artwork?.emptyReason ?? .noEdgesFound
+        switch reason {
+        case .noSubjectDetected:
+            firstPill.configure(
+                icon: "person.crop.circle.badge.questionmark",
+                text: "Sem pessoas ou animais",
+                tint: Palette.amber,
+                background: Palette.amberSoft,
+                border: Palette.amber.withAlphaComponent(0.2)
+            )
+        case .subjectsNotIsolated:
+            firstPill.configure(
+                icon: "person.crop.circle.badge.exclamationmark",
+                text: "Sujeitos não isolados",
+                tint: Palette.amber,
+                background: Palette.amberSoft,
+                border: Palette.amber.withAlphaComponent(0.2)
+            )
+        case .subjectAnalysisFailed:
+            firstPill.configure(
+                icon: "exclamationmark.triangle.fill",
+                text: "Análise indisponível",
+                tint: Palette.amber,
+                background: Palette.amberSoft,
+                border: Palette.amber.withAlphaComponent(0.2)
+            )
+        default:
+            firstPill.configure(
+                icon: "exclamationmark.triangle.fill",
+                text: "Sem linhas suficientes",
+                tint: Palette.amber,
+                background: Palette.amberSoft,
+                border: Palette.amber.withAlphaComponent(0.2)
+            )
+        }
     }
 
     func refresh() {
@@ -46,29 +120,29 @@ final class StatsRowView: FlippedView {
                 icon: "ruler",
                 text: "≈ \(Fmt.lineLength(metres: artwork.lineLengthMetres)) de traço"
             )
+            configureFocusPill(artwork.focusKind)
         } else if model.isGenerating || model.artwork == nil {
             firstPill.isHidden = false
-            firstPill.configure(icon: "pencil.tip", text: "A desenhar…")
-            secondPill.isHidden = true
-            thirdPill.isHidden = true
-        } else {
-            firstPill.isHidden = false
             firstPill.configure(
-                icon: "exclamationmark.triangle.fill",
-                text: "Sem linhas suficientes",
-                tint: Palette.amber,
-                background: Palette.amberSoft,
-                border: Palette.amber.withAlphaComponent(0.2)
+                icon: "pencil.tip",
+                text: model.settings.focusOnSubjects ? "A analisar pessoas e animais…" : "A desenhar…"
             )
             secondPill.isHidden = true
             thirdPill.isHidden = true
+            focusPill.isHidden = true
+        } else {
+            firstPill.isHidden = false
+            configureEmptyPill()
+            secondPill.isHidden = true
+            thirdPill.isHidden = true
+            focusPill.isHidden = true
         }
 
         let hasVisibleDrawing: Bool = {
             guard let artwork = model.artwork else { return false }
             return !artwork.isEmpty
         }()
-        let showUpdating = model.isGenerating && hasVisibleDrawing
+        let showUpdating = (model.isGenerating || model.isExporting) && hasVisibleDrawing
         updatingSpinner.isHidden = !showUpdating
         updatingLabel.isHidden = !showUpdating
         updatingLabel.stringValue = model.isExporting ? "A preparar SVG…" : "A atualizar…"
@@ -78,9 +152,6 @@ final class StatsRowView: FlippedView {
             updatingSpinner.stopAnimation(nil)
         }
 
-        firstPill.needsDisplay = true
-        secondPill.needsDisplay = true
-        thirdPill.needsDisplay = true
         needsLayout = true
     }
 
@@ -90,7 +161,7 @@ final class StatsRowView: FlippedView {
         let y = floor((bounds.height - pillHeight) / 2)
 
         var x: CGFloat = 0
-        for pill in [firstPill, secondPill, thirdPill] where !pill.isHidden {
+        for pill in [firstPill, secondPill, thirdPill, focusPill] where !pill.isHidden {
             let width = pill.fittingWidth()
             pill.frame = NSRect(x: x, y: y, width: width, height: pillHeight)
             x += width + 8
@@ -311,8 +382,9 @@ final class PaperSheetView: FlippedView {
         let detailFont = uiFont(11.5, weight: .regular)
         let centerX = paper.midX
         let baseY = paper.midY - 10
+        let focusing = model.settings.focusOnSubjects
 
-        let title = "A desenhar a sua linha…"
+        let title = focusing ? "A analisar pessoas e animais…" : "A desenhar a sua linha…"
         let titleWidth = textWidth(title, font: titleFont) + 4
         drawText(
             title,
@@ -322,7 +394,9 @@ final class PaperSheetView: FlippedView {
             alignment: .center
         )
 
-        let detail = "A extrair contornos e a ligar tudo num só traço."
+        let detail = focusing
+            ? "A isolar o assunto e a desenhar um único traço."
+            : "A extrair contornos e a ligar tudo num só traço."
         let detailFontSmall = uiFont(11.5)
         let detailWidth = textWidth(detail, font: detailFontSmall) + 4
         if detailWidth < paper.width - 30 {
@@ -348,29 +422,60 @@ final class PaperSheetView: FlippedView {
     }
 
     private func drawNoLines(in paper: NSRect) {
-        let iconRect = NSRect(x: paper.midX - 18, y: paper.midY - 86, width: 36, height: 36)
-        drawSymbol("exclamationmark.triangle", in: iconRect, pointSize: 28, weight: .light, color: Palette.amber)
+        let reason = model.artwork?.emptyReason ?? .noEdgesFound
+        let icon: String
+        let title: String
+        let body: String
+
+        switch reason {
+        case .noSubjectDetected:
+            icon = "person.crop.circle.badge.questionmark"
+            title = "Sem pessoas ou animais nesta fotografia"
+            body = "O modo «Apenas pessoas e animais» está ativo, por isso o fundo e os objetos são ignorados. Escolha uma fotografia com pessoas ou animais, ou desative esta opção para desenhar a fotografia inteira."
+        case .subjectsNotIsolated:
+            icon = "person.crop.circle.badge.exclamationmark"
+            title = "Não foi possível isolar as pessoas ou animais"
+            body = "Experimente uma fotografia com os sujeitos maiores ou mais próximos, ou desative «Apenas pessoas e animais» para desenhar a fotografia inteira."
+        case .subjectAnalysisFailed:
+            icon = "exclamationmark.triangle"
+            title = "Não foi possível analisar a fotografia"
+            body = "Tente novamente ou desative «Apenas pessoas e animais» para desenhar a fotografia inteira."
+        default:
+            icon = "exclamationmark.triangle"
+            title = "Não foram encontradas linhas suficientes"
+            body = "Experimente aumentar o Detalhe ou escolher uma fotografia com mais contraste e um assunto bem definido."
+        }
 
         let titleFont = serifFont(16, weight: .semibold)
-        let title = "Não foram encontradas linhas suficientes"
-        let titleWidth = min(paper.width - 36, 330)
+        let bodyFont = uiFont(12)
+        let titleWidth = min(paper.width - 40, 340)
+        let bodyWidth = min(paper.width - 44, 320)
         let titleHeight = textHeight(title, font: titleFont, width: titleWidth)
+        let bodyHeight = textHeight(body, font: bodyFont, width: bodyWidth, lineSpacing: 2)
+
+        let iconSize: CGFloat = 44
+        let gapIconTitle: CGFloat = 10
+        let gapTitleBody: CGFloat = 8
+        let total = iconSize + gapIconTitle + titleHeight + gapTitleBody + bodyHeight
+        let startY = paper.midY - total / 2
+
+        let iconRect = NSRect(x: floor(paper.midX - iconSize / 2), y: floor(startY), width: iconSize, height: iconSize)
+        drawSymbol(icon, in: iconRect, pointSize: 32, weight: .regular, color: Palette.amber)
+
+        let titleY = startY + iconSize + gapIconTitle
         drawText(
             title,
-            in: NSRect(x: paper.midX - titleWidth / 2, y: paper.midY - 34, width: titleWidth, height: titleHeight + 2),
+            in: NSRect(x: floor(paper.midX - titleWidth / 2), y: floor(titleY), width: titleWidth, height: titleHeight + 2),
             font: titleFont,
             color: Palette.ink,
             alignment: .center,
             lineBreak: .byWordWrapping
         )
 
-        let bodyFont = uiFont(12)
-        let body = "Experimente aumentar o Detalhe ou escolher uma fotografia com mais contraste e um assunto bem definido."
-        let bodyWidth = min(paper.width - 40, 310)
-        let bodyHeight = textHeight(body, font: bodyFont, width: bodyWidth, lineSpacing: 2)
+        let bodyY = titleY + titleHeight + gapTitleBody
         drawText(
             body,
-            in: NSRect(x: paper.midX - bodyWidth / 2, y: paper.midY + 2, width: bodyWidth, height: bodyHeight + 2),
+            in: NSRect(x: floor(paper.midX - bodyWidth / 2), y: floor(bodyY), width: bodyWidth, height: bodyHeight + 2),
             font: bodyFont,
             color: Palette.secondaryInk,
             alignment: .center,
@@ -446,7 +551,15 @@ final class CaptionRowView: FlippedView {
             )
         } else if model.photo != nil, !model.isGenerating {
             let rightFont = uiFont(11.5, weight: .medium)
-            let rightText = "Ajuste o Detalhe para obter mais linhas"
+            let rightText: String
+            switch model.artwork?.emptyReason ?? .noEdgesFound {
+            case .noSubjectDetected:
+                rightText = "Desative o foco para desenhar o fundo"
+            case .subjectsNotIsolated, .subjectAnalysisFailed:
+                rightText = "Experimente outra fotografia ou desative o foco"
+            default:
+                rightText = "Ajuste o Detalhe para obter mais linhas"
+            }
             let textW = textWidth(rightText, font: rightFont) + 2
             drawText(
                 rightText,

@@ -3,18 +3,45 @@
 Todas as versões publicadas têm uma tag `vX.Y.Z` e uma release no GitHub com a app
 universal (Apple Silicon + Intel) pronta a transferir.
 
+## [1.1.0] — 2026-12-29
+
+### Adicionado
+
+- **Foco em pessoas e animais** (ativo por omissão): o fundo da fotografia é
+  ignorado e só as pessoas e os animais são desenhados.
+- Deteção local com o framework **Vision** da Apple:
+  - máscaras de primeiro plano por instância para silhuetas limpas de cada sujeito;
+  - classificação de imagem e reconhecimento de animais para decidir se existem
+    pessoas e/ou animais;
+  - deteção de corpo humano e segmentação de pessoas para selecionar as instâncias
+    corretas e descartar objetos (por exemplo, um carro ao lado da pessoa);
+  - expansão ligeira da máscara para manter pelos, cabelo e contornos.
+- Interruptor **Apenas pessoas e animais** no painel de desenho. Pode ser desligado
+  para voltar a desenhar a fotografia inteira.
+- Chip de foco no resultado: **Pessoas**, **Animais** ou **Pessoas e animais**.
+- Mensagens próprias quando a fotografia não tem pessoas nem animais, ou quando não
+  é possível isolá-los.
+- A análise do assunto é feita uma única vez por fotografia e reutilizada em todos
+  os ajustes, pelo que alterar os sliders continua a ser rápido.
+
+### Alterado
+
+- A janela abre centrada no ecrã onde está o ponteiro do rato (evita abrir num ecrã
+  secundário em configurações com vários monitores).
+- Layout do painel esquerdo compactado para acomodar o novo interruptor.
+
 ## [1.0.0] — 2026-12-29
 
 ### Adicionado
 
 - App nativa para macOS (AppKit + CoreGraphics) para transformar fotografias em
   desenhos de linhas.
-- Importação por botão, menu (⌘O), arrastar e largar e associação de ficheiros.
+- Importação por botão, menu (⌘O), associação de ficheiros e arrastar e largar.
 - Pré-visualização em direto com alternância **Linhas / Original** (⌘1 / ⌘2).
 - Ajustes de **Detalhe**, **Suavidade**, **Limpeza**, **Largura da peça** e
   **Espessura da linha**.
-- Exportação **SVG para 3D** (contorno preenchido, pronto a extrudar) e
-  **SVG em traço** (um único comando `M`).
+- Exportação **SVG para 3D** (contorno preenchido) e **SVG em traço** (um único
+  comando `M`).
 - Pipeline de contornos com suavização, pontes mínimas por árvore geradora mínima
   e traço de Euler — sem linhas soltas.
 - Verificação de atualizações integrada: **Imageline → Procurar atualizações…**.

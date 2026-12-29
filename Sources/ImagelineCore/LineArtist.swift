@@ -18,6 +18,9 @@ public struct LineArtSettings: Equatable, Sendable {
     public var widthMM: Double
     /// Padding around the piece on the exported sheet.
     public var marginMM: Double
+    /// When true (the default), only people and animals are drawn and the
+    /// background is ignored. Disable it to trace the whole photograph.
+    public var focusOnSubjects: Bool
 
     public init(
         detail: Double = 0.45,
@@ -25,7 +28,8 @@ public struct LineArtSettings: Equatable, Sendable {
         cleanup: Double = 0.5,
         lineWidthMM: Double = 1.4,
         widthMM: Double = 150.0,
-        marginMM: Double = 6.0
+        marginMM: Double = 6.0,
+        focusOnSubjects: Bool = true
     ) {
         self.detail = detail
         self.smoothness = smoothness
@@ -33,6 +37,7 @@ public struct LineArtSettings: Equatable, Sendable {
         self.lineWidthMM = lineWidthMM
         self.widthMM = widthMM
         self.marginMM = marginMM
+        self.focusOnSubjects = focusOnSubjects
     }
 
     public static let detailRange: ClosedRange<Double> = 0...1
@@ -56,6 +61,20 @@ public struct LineArtSettings: Equatable, Sendable {
 
 // MARK: - Artwork
 
+public enum EmptyArtworkReason: Equatable, Sendable {
+    case none
+    /// Subject focus is on, but the photo has no detectable people or animals.
+    case noSubjectDetected
+    /// People/animals were detected, but their masks could not be isolated.
+    case subjectsNotIsolated
+    /// Vision could not analyse the photo at all.
+    case subjectAnalysisFailed
+    /// No edges survived after extraction and/or subject masking.
+    case noEdgesFound
+    /// The graph/Euler tracer could not produce a single continuous trail.
+    case tracingFailed
+}
+
 /// The complete result: one continuous path plus everything the interface
 /// needs to describe and export it.
 public struct LineArtwork: Sendable {
@@ -75,6 +94,9 @@ public struct LineArtwork: Sendable {
     public let closedTrail: Bool
     public let durationSeconds: Double
     public let settingsUsed: LineArtSettings
+    public let emptyReason: EmptyArtworkReason
+    /// Which subjects the artwork was limited to (`.none` when focus is off).
+    public let focusKind: SubjectFocusKind
 
     public var isEmpty: Bool { path.isEmpty }
     public var curveCount: Int { path.segments.count }
@@ -105,50 +127,82 @@ public struct LineArtwork: Sendable {
     }
 
     public var lineLengthMetres: Double { lineLengthMM / 1000 }
-
-    public static func empty(sourceWidth: Int, sourceHeight: Int, settings: LineArtSettings) -> LineArtwork {
-        LineArtwork(
-            path: LinePath(start: .zero, segments: []),
-            workingWidth: Double(max(sourceWidth, 1)),
-            workingHeight: Double(max(sourceHeight, 1)),
-            sourceWidth: sourceWidth,
-            sourceHeight: sourceHeight,
-            bridgeCount: 0,
-            baseEdgeCount: 0,
-            trailEdgeCount: 0,
-            duplicateEdgeCount: 0,
-            uniqueLength: 0,
-            closedTrail: false,
-            durationSeconds: 0,
-            settingsUsed: settings.clamped()
-        )
-    }
 }
 
 // MARK: - Generator
 
 public enum LineArtist {
 
+    struct WorkingDimensions {
+        let width: Int
+        let height: Int
+        let longSide: Double
+    }
+
+    /// Working raster size used by both subject analysis and line tracing.
+    static func workingDimensions(for image: CGImage) -> WorkingDimensions {
+        let sourceWidth = max(image.width, 1)
+        let sourceHeight = max(image.height, 1)
+        let longSide = Double(max(sourceWidth, sourceHeight))
+        var scale = LineArtSettings.workingLongSide / longSide
+        if scale > 1 { scale = min(scale, 2.0) }
+        let width = max(24, Int((Double(sourceWidth) * scale).rounded()))
+        let height = max(24, Int((Double(sourceHeight) * scale).rounded()))
+        return WorkingDimensions(width: width, height: height, longSide: Double(max(width, height)))
+    }
+
+    /// Runs subject detection once for a photo. The result can be cached and
+    /// passed to `generate` for every slider change, so Vision is not re-run
+    /// while the user adjusts detail, smoothing or line width.
+    public static func analyzeSubjects(image: CGImage) -> SubjectAnalysis {
+        guard image.width > 0, image.height > 0 else {
+            return .failed(width: 0, height: 0)
+        }
+        let dimensions = workingDimensions(for: image)
+        return SubjectDetector.analyze(image: image, width: dimensions.width, height: dimensions.height)
+    }
+
     /// Converts a photograph into a single connected line drawing.
-    public static func generate(image: CGImage, settings: LineArtSettings) -> LineArtwork {
+    ///
+    /// - Parameter subjectAnalysis: Optional cached result from
+    ///   `analyzeSubjects(image:)`. When `nil` and `focusOnSubjects` is enabled,
+    ///   subject analysis is performed inline.
+    public static func generate(
+        image: CGImage,
+        settings: LineArtSettings,
+        subjectAnalysis: SubjectAnalysis? = nil
+    ) -> LineArtwork {
         let startTime = CFAbsoluteTimeGetCurrent()
         let clamped = settings.clamped()
         let sourceWidth = image.width
         let sourceHeight = image.height
+
         guard sourceWidth > 0, sourceHeight > 0 else {
-            return .empty(sourceWidth: sourceWidth, sourceHeight: sourceHeight, settings: clamped)
+            return LineArtwork(
+                path: LinePath(start: .zero, segments: []),
+                workingWidth: 1,
+                workingHeight: 1,
+                sourceWidth: sourceWidth,
+                sourceHeight: sourceHeight,
+                bridgeCount: 0,
+                baseEdgeCount: 0,
+                trailEdgeCount: 0,
+                duplicateEdgeCount: 0,
+                uniqueLength: 0,
+                closedTrail: false,
+                durationSeconds: CFAbsoluteTimeGetCurrent() - startTime,
+                settingsUsed: clamped,
+                emptyReason: .noEdgesFound,
+                focusKind: .none
+            )
         }
 
-        // Work at a consistent long side of 640 px. Very small images are
-        // gently upscaled (up to 2x) so short pixel chains can still be traced.
-        let longSide = Double(max(sourceWidth, sourceHeight))
-        var scale = LineArtSettings.workingLongSide / longSide
-        if scale > 1 { scale = min(scale, 2.0) }
-        let workingWidth = max(24, Int((Double(sourceWidth) * scale).rounded()))
-        let workingHeight = max(24, Int((Double(sourceHeight) * scale).rounded()))
-        let workingLongSide = Double(max(workingWidth, workingHeight))
+        let dimensions = workingDimensions(for: image)
+        let workingWidth = dimensions.width
+        let workingHeight = dimensions.height
+        let workingLongSide = dimensions.longSide
 
-        func emptyResult() -> LineArtwork {
+        func emptyResult(reason: EmptyArtworkReason, focusKind: SubjectFocusKind = .none) -> LineArtwork {
             LineArtwork(
                 path: LinePath(start: .zero, segments: []),
                 workingWidth: Double(workingWidth),
@@ -162,29 +216,64 @@ public enum LineArtist {
                 uniqueLength: 0,
                 closedTrail: false,
                 durationSeconds: CFAbsoluteTimeGetCurrent() - startTime,
-                settingsUsed: clamped
+                settingsUsed: clamped,
+                emptyReason: reason,
+                focusKind: focusKind
             )
         }
 
-        guard let grayscale = ImageProcessor.grayscale(from: image, width: workingWidth, height: workingHeight) else {
-            return emptyResult()
+        // Subject focus: only people and animals are kept. Vision masks are
+        // produced once at the working resolution and reused for every slider.
+        var activeAnalysis: SubjectAnalysis?
+        if clamped.focusOnSubjects {
+            let analysis: SubjectAnalysis
+            if let subjectAnalysis,
+               subjectAnalysis.width == workingWidth,
+               subjectAnalysis.height == workingHeight {
+                analysis = subjectAnalysis
+            } else {
+                analysis = SubjectDetector.analyze(image: image, width: workingWidth, height: workingHeight)
+            }
+
+            switch analysis.status {
+            case .noSubjectsDetected:
+                return emptyResult(reason: .noSubjectDetected, focusKind: .none)
+            case .subjectsNotIsolated:
+                return emptyResult(reason: .subjectsNotIsolated, focusKind: analysis.focusKind)
+            case .analysisFailed:
+                return emptyResult(reason: .subjectAnalysisFailed, focusKind: .none)
+            case .isolated:
+                activeAnalysis = analysis
+            case .notRequested:
+                break
+            }
         }
-        #if DEBUG
-        if ProcessInfo.processInfo.environment["IMAGELINE_DEBUG"] != nil { FileHandle.standardError.write(Data("[artist] working \(workingWidth)x\(workingHeight)\n".utf8)) }
-        #endif
+
+        guard let grayscale = ImageProcessor.grayscale(from: image, width: workingWidth, height: workingHeight) else {
+            return emptyResult(reason: .noEdgesFound)
+        }
+
         let parameters = ImageProcessor.Parameters(detail: clamped.detail, smoothness: clamped.smoothness)
-        guard let skeleton = ImageProcessor.extractSkeleton(
+        guard var skeleton = ImageProcessor.extractSkeleton(
             grayscale: grayscale,
             width: workingWidth,
             height: workingHeight,
             parameters: parameters
         ) else {
-            return emptyResult()
+            return emptyResult(reason: .noEdgesFound)
         }
 
-        #if DEBUG
-        if ProcessInfo.processInfo.environment["IMAGELINE_DEBUG"] != nil { FileHandle.standardError.write(Data("[artist] skeleton pixels \(skeleton.pixelCount)\n".utf8)) }
-        #endif
+        let focusKind = activeAnalysis?.focusKind ?? SubjectFocusKind.none
+        if let analysis = activeAnalysis {
+            for index in 0..<skeleton.mask.count where skeleton.mask[index] != 0 {
+                if analysis.mask[index] <= 0.5 {
+                    skeleton.mask[index] = 0
+                }
+            }
+            if skeleton.pixelCount == 0 {
+                return emptyResult(reason: .noEdgesFound, focusKind: focusKind)
+            }
+        }
 
         guard let traced = LineTracer.trace(
             skeleton: skeleton,
@@ -193,7 +282,7 @@ public enum LineArtist {
             cleanup: clamped.cleanup,
             workingLongSide: workingLongSide
         ) else {
-            return emptyResult()
+            return emptyResult(reason: .tracingFailed, focusKind: focusKind)
         }
 
         return LineArtwork(
@@ -209,7 +298,9 @@ public enum LineArtist {
             uniqueLength: traced.uniqueLength,
             closedTrail: traced.closedTrail,
             durationSeconds: CFAbsoluteTimeGetCurrent() - startTime,
-            settingsUsed: clamped
+            settingsUsed: clamped,
+            emptyReason: .none,
+            focusKind: focusKind
         )
     }
 }
