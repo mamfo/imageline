@@ -227,6 +227,7 @@ enum SubjectDetector {
         }
 
         var personSignal = false
+        var animalLabel: String?
         var animalSignal = false
 
         for observation in classifyRequest.results ?? [] {
@@ -234,9 +235,12 @@ enum SubjectDetector {
             if observation.confidence >= 0.18, personLabels.contains(identifier) {
                 personSignal = true
             }
-            if observation.confidence >= 0.22, animalLabels.contains(identifier) {
-                animalSignal = true
+            if animalLabel == nil, observation.confidence >= 0.22, animalLabels.contains(identifier) {
+                animalLabel = identifier
             }
+        }
+        if animalLabel != nil {
+            animalSignal = true
         }
 
         let humanBoxes: [NormRect] = (humanRequest.results ?? []).compactMap { observation in
@@ -248,11 +252,18 @@ enum SubjectDetector {
         }
 
         var animalBoxes: [NormRect] = []
+        var strongAnimalBox = false
         for observation in animalRequest.results ?? [] {
-            guard observation.labels.contains(where: { $0.confidence >= 0.30 }) else { continue }
+            guard let strongest = observation.labels.map({ $0.confidence }).max(), strongest >= 0.30 else { continue }
             animalBoxes.append(NormRect(visionBox: observation.boundingBox))
+            if strongest >= 0.75 {
+                strongAnimalBox = true
+            }
         }
-        if !animalBoxes.isEmpty {
+        // A low-confidence animal box alone can be a false positive (for
+        // example, a seated person holding a guitar labelled "Dog" at 0.57).
+        // Require either classifier support or a high-confidence box.
+        if animalLabel != nil || strongAnimalBox {
             animalSignal = true
         }
 

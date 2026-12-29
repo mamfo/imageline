@@ -23,9 +23,9 @@ public struct LineArtSettings: Equatable, Sendable {
     public var focusOnSubjects: Bool
 
     public init(
-        detail: Double = 0.45,
-        smoothness: Double = 0.5,
-        cleanup: Double = 0.5,
+        detail: Double = 0.40,
+        smoothness: Double = 0.55,
+        cleanup: Double = 0.65,
         lineWidthMM: Double = 1.4,
         widthMM: Double = 150.0,
         marginMM: Double = 6.0,

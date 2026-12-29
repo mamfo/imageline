@@ -3,6 +3,23 @@
 Todas as versões publicadas têm uma tag `vX.Y.Z` e uma release no GitHub com a app
 universal (Apple Silicon + Intel) pronta a transferir.
 
+## [1.2.0] — 2026-12-29
+
+### Corrigido
+
+- **Pontes entre contornos deixaram de ser segmentos retos.** As ligações são agora
+  curvas cúbicas que saem e chegam tangentes ao traço, dando continuidade às linhas
+  em vez de "paus" ou ramos em T que pareciam linhas soltas/estranhas.
+- As pontes preferem unir **extremidades livres** dos traços (quando o custo não é
+  muito maior), em vez de pontos interiores aleatórios.
+- Gaps mínimos (≤ 1,6 píxeis) são fechados como contacto; restantes são curvos.
+- Poda mais forte de esporões, micro-loops junto a junções e componentes pequenas.
+- Novos valores por omissão, mais limpos: **Detalhe 40%**, **Suavidade 55%**,
+  **Limpeza 65%**.
+- Falso positivo de animal corrigido: uma caixa de animal com baixa confiança (por
+  exemplo, "Dog" a 0,57 numa pessoa sentada) só conta como animal se o
+  classificador confirmar ou a confiança for ≥ 0,75.
+
 ## [1.1.0] — 2026-12-29
 
 ### Adicionado

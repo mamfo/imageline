@@ -13,6 +13,10 @@ linhas ficam ligadas entre si, pelo que o resultado é uma peça única, pronta 
 **Foco em pessoas e animais (v1.1.0):** o fundo da fotografia é ignorado. A app deteta
 pessoas e animais com o framework Vision da Apple e desenha apenas esses sujeitos.
 
+**Traço limpo (v1.2.0):** as ligações entre contornos são curvas tangentes ao traço,
+nunca segmentos retos, e os micro-ramos são podados. O resultado deixa de ter "paus"
+e linhas estranhas.
+
 ![Ecrã inicial do Imageline](docs/screenshot-inicio.png)
 
 ![Cão desenhado em linhas, com o fundo removido pelo foco em animais](docs/screenshot-linhas.png)
@@ -68,9 +72,9 @@ O histórico de versões está em [CHANGELOG.md](CHANGELOG.md).
 2. **Ajuste o traço** no painel esquerdo:
    - **Apenas pessoas e animais** (ligado por omissão) — ignora o fundo e desenha só
      pessoas e animais. Desligue o interruptor para desenhar a fotografia inteira.
-   - **Detalhe** — mais linhas e pormenores (45% é um bom ponto de partida).
-   - **Suavidade** — curvas mais limpas e redondas.
-   - **Limpeza** — remove riscos, ruído e ilhas pequenas.
+   - **Detalhe** — mais linhas e pormenores (40% é um bom ponto de partida).
+   - **Suavidade** — curvas mais limpas e redondas (55% por omissão).
+   - **Limpeza** — remove riscos, ruído, micro-loops e ilhas pequenas (65% por omissão).
    - **Largura da peça** — 80 a 300 mm (150 mm por omissão).
    - **Espessura da linha** — 0,4 a 3,0 mm (1,4 mm por omissão).
 3. Alterne entre **Linhas** e **Original** (⌘1 / ⌘2) para comparar, ou prima
@@ -163,15 +167,19 @@ ligado:
 2. **Esqueletização** — afinamento de Zhang–Suen até uma largura de 1 píxel.
 3. **Grafo de píxeis** — extração de ramos entre extremidades e junções; poda de
    esporões curtos e eliminação de componentes pequenas.
-4. **Pontes mínimas** — todos os componentes restantes são ligados por uma árvore
-   geradora mínima (Prim) sobre a distância entre os seus píxeis mais próximos. As
-   pontes são curtas e desenhadas com o mesmo traço.
+4. **Pontes naturais** — todos os componentes restantes são ligados por uma árvore
+   geradora mínima (Prim). Em vez de segmentos retos, cada ponte é uma **curva cúbica
+   tangente** ao traço nas duas pontas, e prefere unir extremidades livres dos traços.
+   O resultado lê-se como continuação da linha, não como um ramo estranho. Lacunas
+   mínimas (≤ 1,6 px) fecham por contacto.
 5. **Curvas suaves** — suavização, simplificação Ramer–Douglas–Peucker e curvas
    cúbicas de Catmull–Rom, mantendo os pontos de ligação exatos.
 6. **Traço de Euler** — os nós de grau ímpar são emparelhados duplicando os caminhos
    mais curtos (geometria sobreposta, invisível). O algoritmo de Hierholzer produz
    então **um único percurso que visita todas as arestas**. É esse percurso que se
    torna o `d` do SVG.
+
+![Traço limpo: ligações curvas, sem paus retos](docs/screenshot-traco-limpo.png)
 
 O resultado é verificado em cada exportação: no modo em traço existe exatamente
 **um comando `M`** e todas as linhas pertencem ao mesmo percurso. No modo 3D, o
@@ -189,7 +197,7 @@ contorno é normalizado numa única região preenchida.
   **Detalhe** e aumente a **Limpeza**.
 - **Cabelo, flores e tecidos muito texturados** geram muitos pequenos contornos.
   Para um aspeto mais minimalista, como o da fotografia de referência, use
-  Detalhe ≈ 25–35% e Limpeza ≈ 60–75%.
+  Detalhe ≈ 25–35% e Limpeza ≈ 70–85%.
 - **Fotografias escuras ou planas** podem não ter contornos suficientes; a app
   avisa e permite aumentar o Detalhe.
 - Se houver dois assuntos muito afastados, a ponte mais curta entre eles pode
@@ -297,7 +305,7 @@ Tests/ImagelineChecks/   Verificador sem dependências
 Resources/               Info.plist e ícone
 scripts/                 build_app.sh, release.sh e make_icon.py
 .github/workflows/       release.yml (build universal + GitHub Release)
-docs/                    Capturas de ecrã (início, linhas, foco)
+docs/                    Capturas de ecrã (início, linhas, foco, traço limpo)
 CHANGELOG.md             Histórico de versões
 ```
 

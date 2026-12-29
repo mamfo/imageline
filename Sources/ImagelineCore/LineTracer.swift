@@ -68,19 +68,22 @@ enum LineTracer {
 
         guard let pixelGraph = buildPixelGraph(skeleton) else { return nil }
         let n = pixelGraph.xs.count
-        let minLoop = max(4, Int((8.0 * unit).rounded()))
+        let minLoop = max(5, Int(((10.0 + 14.0 * cleanup) * unit).rounded()))
         let rawChains = traceRawChains(xs: pixelGraph.xs, ys: pixelGraph.ys, adj: pixelGraph.adj, minLoop: minLoop)
         debugLog("pixels=\(n) rawChains=\(rawChains.count)")
         guard !rawChains.isEmpty else { return nil }
 
-        let pruneLength = (9.0 + 14.0 * cleanup) * unit
-        let minComponent = (10.0 + 40.0 * cleanup) * unit
+        let pruneLength = (12.0 + 26.0 * cleanup) * unit
+        let minComponent = (14.0 + 50.0 * cleanup) * unit
         let chains = pruneChains(rawChains, pixelCount: n, pruneLength: pruneLength, minComponent: minComponent)
         debugLog("pruned=\(chains.count) pruneLength=\(pruneLength) minComponent=\(minComponent)")
         guard !chains.isEmpty else { return nil }
 
-        // Connected components of the raw pixel graph.
-        let componentsInfo = buildComponents(chains: chains, pixelCount: n)
+        // Connected components of the raw pixel graph. Pixels with a single
+        // skeleton neighbour are free line ends; bridges prefer joining ends,
+        // where a connector reads as a continuation of the stroke.
+        let leafPixels = (0..<n).filter { pixelGraph.adj[$0].count == 1 }
+        let componentsInfo = buildComponents(chains: chains, pixelCount: n, endpoints: leafPixels)
         guard !componentsInfo.components.isEmpty else { return nil }
 
         // Prim's algorithm over the complete graph of components, where the
@@ -89,8 +92,10 @@ enum LineTracer {
         let bridges = buildBridges(
             components: componentsInfo.components,
             componentLengths: componentsInfo.componentLengths,
+            componentEndpoints: componentsInfo.componentEndpoints,
             xs: pixelGraph.xs,
-            ys: pixelGraph.ys
+            ys: pixelGraph.ys,
+            unit: unit
         )
 
         let smoothing = min(1, max(0, smoothness))
@@ -320,7 +325,15 @@ enum LineTracer {
             rebuildAdjacency()
             for index in 0..<chains.count where alive[index] {
                 let chain = chains[index]
-                if chain.closed { continue }
+                if chain.closed {
+                    // Tiny self-loops hanging off a junction read as bubbles
+                    // or ticks rather than useful detail.
+                    if nodeEdges[chain.u].count > 1, chain.graphLength < pruneLength * 1.1 {
+                        alive[index] = false
+                        changed = true
+                    }
+                    continue
+                }
                 let degreeU = nodeEdges[chain.u].count
                 let degreeV = nodeEdges[chain.v].count
                 if (degreeU == 1 || degreeV == 1), chain.graphLength < pruneLength {
@@ -387,9 +400,10 @@ enum LineTracer {
     private struct ComponentsInfo {
         let components: [[Int]]
         let componentLengths: [Double]
+        let componentEndpoints: [[Int]]
     }
 
-    private static func buildComponents(chains: [RawChain], pixelCount: Int) -> ComponentsInfo {
+    private static func buildComponents(chains: [RawChain], pixelCount: Int, endpoints: [Int]) -> ComponentsInfo {
         var parent = [Int](repeating: 0, count: pixelCount)
         for index in 0..<pixelCount { parent[index] = index }
         var rank = [UInt8](repeating: 0, count: pixelCount)
@@ -459,7 +473,14 @@ enum LineTracer {
                 lengths[component] += chain.closed ? Double(chain.pixels.count) : chain.graphLength
             }
         }
-        return ComponentsInfo(components: components, componentLengths: lengths)
+        var endpointLists = [[Int]](repeating: [], count: components.count)
+        for pixel in endpoints {
+            let component = pixelComponent[pixel]
+            if component >= 0 {
+                endpointLists[component].append(pixel)
+            }
+        }
+        return ComponentsInfo(components: components, componentLengths: lengths, componentEndpoints: endpointLists)
     }
 
     private struct Bridge {
@@ -473,8 +494,10 @@ enum LineTracer {
     private static func buildBridges(
         components: [[Int]],
         componentLengths: [Double],
+        componentEndpoints: [[Int]],
         xs: [Int],
-        ys: [Int]
+        ys: [Int],
+        unit: Double
     ) -> [Bridge] {
         let count = components.count
         guard count > 1 else { return [] }
@@ -483,38 +506,77 @@ enum LineTracer {
         var localA = [Int](repeating: 0, count: count * count)
         var localB = [Int](repeating: 0, count: count * count)
 
+        @inline(__always)
+        func squaredDistance(_ pixelA: Int, _ pixelB: Int) -> Double {
+            let dx = Double(xs[pixelA]) - Double(xs[pixelB])
+            let dy = Double(ys[pixelA]) - Double(ys[pixelB])
+            return dx * dx + dy * dy
+        }
+
         for i in 0..<count {
             for j in (i + 1)..<count {
                 let componentA = components[i]
                 let componentB = components[j]
                 var best = Double.greatestFiniteMagnitude
-                var bestA = 0
-                var bestB = 0
+                var bestA = componentA[0]
+                var bestB = componentB[0]
 
-                for indexA in 0..<componentA.count {
-                    let pixelA = componentA[indexA]
+                for pixelA in componentA {
                     let ax = Double(xs[pixelA])
                     let ay = Double(ys[pixelA])
-                    for indexB in 0..<componentB.count {
-                        let pixelB = componentB[indexB]
+                    for pixelB in componentB {
                         let dx = ax - Double(xs[pixelB])
                         let dy = ay - Double(ys[pixelB])
                         let squared = dx * dx + dy * dy
                         if squared < best {
                             best = squared
-                            bestA = indexA
-                            bestB = indexB
+                            bestA = pixelA
+                            bestB = pixelB
                         }
                     }
                 }
+                let nearest = sqrt(best)
+                var chosenA = bestA
+                var chosenB = bestB
+                let chosenDistance: Double
 
-                let value = sqrt(best)
-                distance[i * count + j] = value
-                distance[j * count + i] = value
-                localA[i * count + j] = bestA
-                localB[i * count + j] = bestB
-                localA[j * count + i] = bestB
-                localB[j * count + i] = bestA
+                // Prefer joining two free line ends when that does not add
+                // much distance: a curved continuation looks natural, while a
+                // chord between two interior points reads as a stray branch.
+                let endsA = componentEndpoints[i]
+                let endsB = componentEndpoints[j]
+                if !endsA.isEmpty, !endsB.isEmpty {
+                    var bestEnd = Double.greatestFiniteMagnitude
+                    var endA = endsA[0]
+                    var endB = endsB[0]
+                    for pixelA in endsA {
+                        for pixelB in endsB {
+                            let squared = squaredDistance(pixelA, pixelB)
+                            if squared < bestEnd {
+                                bestEnd = squared
+                                endA = pixelA
+                                endB = pixelB
+                            }
+                        }
+                    }
+                    let endDistance = sqrt(bestEnd)
+                    if endDistance <= nearest + 7.0 * unit {
+                        chosenA = endA
+                        chosenB = endB
+                        chosenDistance = endDistance
+                    } else {
+                        chosenDistance = nearest
+                    }
+                } else {
+                    chosenDistance = nearest
+                }
+
+                distance[i * count + j] = chosenDistance
+                distance[j * count + i] = chosenDistance
+                localA[i * count + j] = chosenA
+                localB[i * count + j] = chosenB
+                localA[j * count + i] = chosenB
+                localB[j * count + i] = chosenA
             }
         }
 
@@ -545,8 +607,8 @@ enum LineTracer {
             guard newComponent >= 0, treeComponent >= 0 else { break }
             inTree[newComponent] = true
 
-            let pixelInNew = components[newComponent][localA[newComponent * count + treeComponent]]
-            let pixelInTree = components[treeComponent][localB[newComponent * count + treeComponent]]
+            let pixelInNew = localA[newComponent * count + treeComponent]
+            let pixelInTree = localB[newComponent * count + treeComponent]
             bridges.append(Bridge(pixelA: pixelInTree, pixelB: pixelInNew))
         }
 
@@ -613,11 +675,52 @@ enum LineTracer {
             return node
         }
 
+        struct BridgeTangent {
+            let vector: Vec2
+            let isOutwardEndpoint: Bool
+        }
+
         struct ResolvedBridge {
             let nodeA: Int
             let nodeB: Int
             let pointA: Vec2
             let pointB: Vec2
+            let tangentA: BridgeTangent?
+            let tangentB: BridgeTangent?
+        }
+
+        func contourTangent(chainIndex: Int, rawIndex: Int) -> BridgeTangent? {
+            let chain = chains[chainIndex]
+            let pixels = chain.pixels
+            let length = pixels.count
+            guard length >= 2 else { return nil }
+
+            func coordinate(_ index: Int) -> Vec2 {
+                point(pixels[index])
+            }
+
+            let vector: Vec2
+            let isOutward: Bool
+            if chain.closed {
+                let next = coordinate((rawIndex + 1) % length)
+                let previous = coordinate((rawIndex - 1 + length) % length)
+                vector = next - previous
+                isOutward = false
+            } else if rawIndex == 0 {
+                // At a free start, "outward" continues away from the stroke.
+                vector = coordinate(0) - coordinate(1)
+                isOutward = true
+            } else if rawIndex == length - 1 {
+                vector = coordinate(length - 1) - coordinate(length - 2)
+                isOutward = true
+            } else {
+                vector = coordinate(rawIndex + 1) - coordinate(rawIndex - 1)
+                isOutward = false
+            }
+
+            let magnitude = hypot(vector.x, vector.y)
+            guard magnitude > 1e-6 else { return nil }
+            return BridgeTangent(vector: Vec2(x: vector.x / magnitude, y: vector.y / magnitude), isOutwardEndpoint: isOutward)
         }
 
         @inline(__always)
@@ -638,7 +741,9 @@ enum LineTracer {
                     nodeA: nodeA,
                     nodeB: nodeB,
                     pointA: point(bridge.pixelA),
-                    pointB: point(bridge.pixelB)
+                    pointB: point(bridge.pixelB),
+                    tangentA: contourTangent(chainIndex: locationA.chain, rawIndex: locationA.index),
+                    tangentB: contourTangent(chainIndex: locationB.chain, rawIndex: locationB.index)
                 )
             )
         }
@@ -725,7 +830,50 @@ enum LineTracer {
         }
 
         for bridge in resolvedBridges {
-            let geometry = LineEdge(start: bridge.pointA, segments: [.line(to: bridge.pointB)])
+            let chord = bridge.pointA.distance(to: bridge.pointB)
+            guard chord > 1e-6 else { continue }
+
+            let segment: PathSegment
+            if chord <= 1.6 * unit {
+                // Tiny gaps: a straight join is indistinguishable from contact.
+                segment = .line(to: bridge.pointB)
+            } else {
+                let direction = bridge.pointB - bridge.pointA
+                let unitChord = direction / chord
+
+                var leaveDirection = Vec2(x: 0, y: 0)
+                if let tangentA = bridge.tangentA {
+                    if tangentA.isOutwardEndpoint {
+                        leaveDirection = tangentA.vector
+                    } else {
+                        let dot = tangentA.vector.x * unitChord.x + tangentA.vector.y * unitChord.y
+                        leaveDirection = dot >= 0 ? tangentA.vector : tangentA.vector * -1
+                    }
+                }
+
+                var arriveDirection = unitChord
+                if let tangentB = bridge.tangentB {
+                    if tangentB.isOutwardEndpoint {
+                        // Arriving at a free end means travelling into the
+                        // stroke, opposite to its outward tangent.
+                        arriveDirection = tangentB.vector * -1
+                    } else {
+                        let dot = tangentB.vector.x * unitChord.x + tangentB.vector.y * unitChord.y
+                        arriveDirection = dot >= 0 ? tangentB.vector : tangentB.vector * -1
+                    }
+                }
+
+                let handle = chord * 0.36
+                let control1 = bridge.pointA + leaveDirection * handle
+                let control2 = bridge.pointB - arriveDirection * handle
+                if leaveDirection.x == 0 && leaveDirection.y == 0 {
+                    segment = .line(to: bridge.pointB)
+                } else {
+                    segment = .cubic(to: bridge.pointB, c1: control1, c2: control2)
+                }
+            }
+
+            let geometry = LineEdge(start: bridge.pointA, segments: [segment])
             if geometry.length <= 1e-9 { continue }
             edges.append(GraphEdge(a: bridge.nodeA, b: bridge.nodeB, geometry: geometry, isBridge: true))
         }
