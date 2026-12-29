@@ -182,16 +182,17 @@ O repositório está preparado para lançar versões com um único comando:
 O que acontece:
 
 1. `scripts/release.sh` atualiza `CFBundleShortVersionString` e incrementa
-   `CFBundleVersion` em `Resources/Info.plist`, cria o commit `Release v1.0.1`,
-   cria a tag anotada `v1.0.1` e envia `main` + tag para o GitHub.
-2. O workflow [`.github/workflows/release.yml`](.github/workflows/release.yml)
-   arranca com o push da tag:
-   - compila a app **universal** (`UNIVERSAL=1 ./scripts/build_app.sh`);
-   - corre `swift run -c release ImagelineChecks`;
-   - guarda o ZIP versionado como artefacto do workflow;
-   - cria a **GitHub Release** `v1.0.1` com o ficheiro
-     `Imageline-1.0.1-macOS-universal.zip` e notas de versão.
-3. A release fica imediatamente disponível em
+   `CFBundleVersion` em `Resources/Info.plist`, cria o commit `Release v1.0.1`
+   e a tag anotada `v1.0.1`.
+2. Compila a app **universal**, envia `main` + tag para o GitHub e publica a
+   **GitHub Release** `v1.0.1` com o ficheiro
+   `Imageline-1.0.1-macOS-universal.zip` e notas de versão.
+3. Em paralelo, o workflow [`.github/workflows/release.yml`](.github/workflows/release.yml)
+   arranca com o push da tag e volta a compilar a app universal, a correr
+   `swift run -c release ImagelineChecks` e a atualizar a mesma release de forma
+   idempotente (útil como verificação de CI e como fallback se publicar a partir
+   de outra máquina sem `gh` autenticado).
+4. A release fica imediatamente disponível em
    [`/releases/latest`](https://github.com/mamfo/imageline/releases/latest) e a
    verificação de atualizações dentro da app passa a anunciá-la.
 

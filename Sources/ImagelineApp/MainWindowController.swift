@@ -29,7 +29,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
         window.contentView = rootView
         window.delegate = self
-        window.center()
+        Self.center(window, onActiveScreen: true)
 
         model.onStateChange = { [weak self] in
             self?.rootView.refreshAll()
@@ -46,8 +46,35 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         fatalError("init(coder:) has not been implemented")
     }
 
+    /// Centers the window on the screen that contains the pointer (the screen
+    /// the user is looking at). NSWindow.center() can pick a secondary display
+    /// and leave the window apparently "missing" on multi-monitor setups.
+    private static func center(_ window: NSWindow, onActiveScreen: Bool) {
+        let pointer = NSEvent.mouseLocation
+        let pointerScreen = NSScreen.screens.first { NSMouseInRect(pointer, $0.frame, false) }
+        let target = (onActiveScreen ? pointerScreen : nil) ?? NSScreen.main ?? NSScreen.screens.first
+        guard let visible = target?.visibleFrame else {
+            window.center()
+            return
+        }
+        let size = window.frame.size
+        let origin = NSPoint(
+            x: floor(visible.midX - size.width / 2),
+            y: floor(visible.midY - size.height / 2)
+        )
+        window.setFrame(NSRect(origin: origin, size: size), display: false)
+    }
+
     func present() {
         showWindow(nil)
+        // Bring an existing window back if it ended up off every screen (for
+        // example after disconnecting an external monitor).
+        if let window {
+            let isOnSomeScreen = NSScreen.screens.contains { $0.visibleFrame.intersects(window.frame) }
+            if !isOnSomeScreen {
+                Self.center(window, onActiveScreen: true)
+            }
+        }
         window?.makeKeyAndOrderFront(nil)
         rootView.refreshAll()
     }
