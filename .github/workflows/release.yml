@@ -64,4 +64,9 @@ jobs:
 
           Consulte o [CHANGELOG](https://github.com/${GITHUB_REPOSITORY}/blob/main/CHANGELOG.md).
           EOF
-          gh release create "$GITHUB_REF_NAME" "$ASSET" --title "Imageline v${VERSION}" --notes-file release-notes.md
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "$ASSET" --clobber
+            gh release edit "$GITHUB_REF_NAME" --title "Imageline v${VERSION}" --notes-file release-notes.md
+          else
+            gh release create "$GITHUB_REF_NAME" "$ASSET" --title "Imageline v${VERSION}" --notes-file release-notes.md
+          fi
