@@ -49,6 +49,23 @@ public enum SVGExporter {
         """
 
         var lines: [String] = [header]
+        if artwork.style == .engraving {
+            let loops = artwork.engravingContours.map { $0.mapped(toMillimetres) }
+            let data = closedLoopsPathData(loops)
+            guard !data.isEmpty else { throw SVGExportError.outlineUnavailable }
+            switch mode {
+            case .stroke:
+                lines.append("  <title>Imageline — contornos da gravura</title>")
+                lines.append("  <desc>Contornos vetoriais da gravura preto e branco, sem preenchimento. \(widthString) × \(heightString) mm.</desc>")
+                lines.append("  <path id=\"contornos-gravura\" d=\"\(data)\" fill=\"none\" stroke=\"\(inkHex)\" stroke-width=\"0.25\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>")
+            case .printOutline:
+                lines.append("  <title>Imageline — gravura para impressão 3D</title>")
+                lines.append("  <desc>Gravura preto e branco em formas fechadas, pronta a extrudar. \(widthString) × \(heightString) mm, linha de \(format(settings.lineWidthMM)) mm.</desc>")
+                lines.append("  <path id=\"gravura-para-3d\" d=\"\(data)\" fill=\"\(inkHex)\" fill-rule=\"evenodd\"/>")
+            }
+            lines.append("</svg>")
+            return lines.joined(separator: "\n") + "\n"
+        }
         switch mode {
         case .stroke:
             let mmPath = artwork.path.mapped(toMillimetres)
@@ -99,6 +116,24 @@ public enum SVGExporter {
             case .cubic(let to, let c1, let c2):
                 parts.append("C \(xy(c1)) \(xy(c2)) \(xy(to))")
             }
+        }
+        return parts.joined(separator: " ")
+    }
+
+    static func closedLoopsPathData(_ loops: [LinePath]) -> String {
+        var parts: [String] = []
+        for loop in loops {
+            guard !loop.segments.isEmpty else { continue }
+            parts.append("M \(xy(loop.start))")
+            for segment in loop.segments {
+                switch segment {
+                case .line(let to):
+                    parts.append("L \(xy(to))")
+                case .cubic(let to, let c1, let c2):
+                    parts.append("C \(xy(c1)) \(xy(c2)) \(xy(to))")
+                }
+            }
+            parts.append("Z")
         }
         return parts.joined(separator: " ")
     }

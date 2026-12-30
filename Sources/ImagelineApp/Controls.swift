@@ -1,4 +1,5 @@
 import AppKit
+import ImagelineCore
 
 // MARK: - Design button
 
@@ -17,8 +18,8 @@ final class DesignButton: NSButton {
     var onClick: (() -> Void)?
 
     private let style: Style
-    private let titleText: String
-    private let subtitleText: String?
+    private var titleText: String
+    private var subtitleText: String?
     private let leadingSymbol: String?
     private let trailingSymbol: String?
     private let exportLayout: Bool
@@ -74,6 +75,14 @@ final class DesignButton: NSButton {
     @objc private func handleClick() {
         guard isEnabled else { return }
         onClick?()
+    }
+
+    func updateTexts(title: String, subtitle: String?) {
+        guard title != titleText || subtitle != subtitleText else { return }
+        titleText = title
+        subtitleText = subtitle
+        setAccessibilityLabel(subtitle.map { "\(title), \($0)" } ?? title)
+        needsDisplay = true
     }
 
     override func highlight(_ flag: Bool) {
@@ -482,6 +491,80 @@ final class FocusSwitchView: NSControl {
     private func toggle() {
         isOn.toggle()
         onChange?(isOn)
+    }
+}
+
+// MARK: - Style picker (Essencial / Gravura)
+
+final class StylePickerView: FlippedView {
+    static let height: CGFloat = 34
+
+    var onChange: ((ArtStyle) -> Void)?
+    var style: ArtStyle = .essential {
+        didSet {
+            if oldValue != style {
+                needsDisplay = true
+            }
+        }
+    }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        setAccessibilityRole(.tabGroup)
+        setAccessibilityLabel("Estilo do desenho")
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let container = NSBezierPath(roundedRect: bounds, xRadius: 11, yRadius: 11)
+        Palette.ink.withAlphaComponent(0.065).setFill()
+        container.fill()
+
+        let inset: CGFloat = 3
+        let segmentWidth = (bounds.width - inset * 2) / 2
+        let isEngraving = style == .engraving
+        let selectedRect = NSRect(
+            x: inset + (isEngraving ? segmentWidth : 0),
+            y: inset,
+            width: segmentWidth,
+            height: bounds.height - inset * 2
+        )
+        Palette.ink.setFill()
+        NSBezierPath(roundedRect: selectedRect, xRadius: 8, yRadius: 8).fill()
+
+        let font = uiFont(12, weight: .semibold)
+        let lineHeight = singleLineHeight(font)
+
+        func drawSegment(title: String, icon: String, index: Int, selected: Bool) {
+            let color = selected ? NSColor.white : Palette.secondaryInk
+            let textW = textWidth(title, font: font)
+            let total = 13 + 5 + textW
+            let originX = inset + segmentWidth * CGFloat(index) + (segmentWidth - total) / 2
+            let iconRect = NSRect(x: originX, y: (bounds.height - 14) / 2, width: 13, height: 14)
+            drawSymbol(icon, in: iconRect, pointSize: 10.5, weight: .semibold, color: color)
+            let textRect = NSRect(x: originX + 18, y: (bounds.height - lineHeight) / 2, width: textW + 2, height: lineHeight)
+            (title as NSString).draw(in: textRect, withAttributes: [.font: font, .foregroundColor: color])
+        }
+
+        drawSegment(title: "Essencial", icon: "scribble", index: 0, selected: !isEngraving)
+        drawSegment(title: "Gravura", icon: "circle.lefthalf.filled", index: 1, selected: isEngraving)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        guard bounds.contains(point) else { return }
+        let newStyle: ArtStyle = point.x > bounds.midX ? .engraving : .essential
+        if newStyle != style {
+            style = newStyle
+            onChange?(newStyle)
+        }
+    }
+
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: .pointingHand)
     }
 }
 

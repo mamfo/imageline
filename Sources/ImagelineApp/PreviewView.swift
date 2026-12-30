@@ -106,20 +106,37 @@ final class StatsRowView: FlippedView {
     func refresh() {
         if let artwork = model.artwork, !artwork.isEmpty {
             firstPill.isHidden = false
-            firstPill.configure(
-                icon: "checkmark.circle.fill",
-                text: "1 linha contínua",
-                tint: Palette.moss,
-                background: Palette.mossSoft,
-                border: Palette.moss.withAlphaComponent(0.18)
-            )
-            secondPill.isHidden = false
-            secondPill.configure(icon: "link", text: "0 linhas soltas")
-            thirdPill.isHidden = false
-            thirdPill.configure(
-                icon: "ruler",
-                text: "≈ \(Fmt.lineLength(metres: artwork.lineLengthMetres)) de traço"
-            )
+            if artwork.style == .engraving {
+                firstPill.configure(
+                    icon: "circle.lefthalf.filled",
+                    text: "Gravura preto e branco",
+                    tint: Palette.moss,
+                    background: Palette.mossSoft,
+                    border: Palette.moss.withAlphaComponent(0.18)
+                )
+                secondPill.isHidden = false
+                secondPill.configure(icon: "square.fill", text: "Formas fechadas")
+                thirdPill.isHidden = false
+                thirdPill.configure(
+                    icon: "drop.fill",
+                    text: "Tinta ≈ \(Int((artwork.engravingFillRatio * 100).rounded()))%"
+                )
+            } else {
+                firstPill.configure(
+                    icon: "checkmark.circle.fill",
+                    text: "1 linha contínua",
+                    tint: Palette.moss,
+                    background: Palette.mossSoft,
+                    border: Palette.moss.withAlphaComponent(0.18)
+                )
+                secondPill.isHidden = false
+                secondPill.configure(icon: "link", text: "0 linhas soltas")
+                thirdPill.isHidden = false
+                thirdPill.configure(
+                    icon: "ruler",
+                    text: "≈ \(Fmt.lineLength(metres: artwork.lineLengthMetres)) de traço"
+                )
+            }
             configureFocusPill(artwork.focusKind)
         } else if model.isGenerating || model.artwork == nil {
             firstPill.isHidden = false
@@ -302,6 +319,23 @@ final class PaperSheetView: FlippedView {
                 x: paper.minX + (settings.marginMM + point.x * scaleX) * pointsPerMM,
                 y: paper.minY + (settings.marginMM + point.y * scaleY) * pointsPerMM
             )
+        }
+
+        if artwork.style == .engraving {
+            let fillPath = CGMutablePath()
+            for loop in artwork.engravingContours {
+                let mapped = loop.mapped { point in
+                    let cg = map(point)
+                    return Vec2(x: Double(cg.x), y: Double(cg.y))
+                }
+                fillPath.addPath(mapped.cgPath())
+            }
+            context.saveGState()
+            context.addPath(fillPath)
+            context.setFillColor(Palette.ink.cgColor)
+            context.drawPath(using: .eoFill)
+            context.restoreGState()
+            return
         }
 
         let cgPath = CGMutablePath()

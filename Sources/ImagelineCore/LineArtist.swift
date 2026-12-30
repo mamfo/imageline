@@ -3,6 +3,16 @@ import CoreGraphics
 
 // MARK: - Settings
 
+/// The visual language used for the finished piece.
+public enum ArtStyle: String, CaseIterable, Sendable {
+    /// Essential single-line portrait: clean silhouette, face marks and a few
+    /// defining interior strokes.
+    case essential
+    /// Black-and-white relief print: filled black masses (hair, dark clothing),
+    /// carved white lines, bold contours and a sunburst behind the subject.
+    case engraving
+}
+
 /// User-adjustable controls. All distances that describe the final object are
 /// in millimetres; the working-pixel values are internal.
 public struct LineArtSettings: Equatable, Sendable {
@@ -21,6 +31,8 @@ public struct LineArtSettings: Equatable, Sendable {
     /// When true (the default), only people and animals are drawn and the
     /// background is ignored. Disable it to trace the whole photograph.
     public var focusOnSubjects: Bool
+    /// Essential single line (default) or black-and-white engraving.
+    public var style: ArtStyle
 
     public init(
         detail: Double = 0.40,
@@ -29,7 +41,8 @@ public struct LineArtSettings: Equatable, Sendable {
         lineWidthMM: Double = 1.4,
         widthMM: Double = 150.0,
         marginMM: Double = 6.0,
-        focusOnSubjects: Bool = true
+        focusOnSubjects: Bool = true,
+        style: ArtStyle = .essential
     ) {
         self.detail = detail
         self.smoothness = smoothness
@@ -38,6 +51,7 @@ public struct LineArtSettings: Equatable, Sendable {
         self.widthMM = widthMM
         self.marginMM = marginMM
         self.focusOnSubjects = focusOnSubjects
+        self.style = style
     }
 
     public static let detailRange: ClosedRange<Double> = 0...1
@@ -119,8 +133,14 @@ public struct LineArtwork: Sendable {
     /// Which subjects the artwork was limited to (`.none` when focus is off).
     public let focusKind: SubjectFocusKind
 
-    public var isEmpty: Bool { path.isEmpty }
-    public var curveCount: Int { path.segments.count }
+    public var isEmpty: Bool {
+        style == .engraving ? engravingContours.isEmpty : path.isEmpty
+    }
+    public var curveCount: Int {
+        style == .engraving
+            ? engravingContours.reduce(0) { $0 + $1.segments.count }
+            : path.segments.count
+    }
     /// Aspect ratio of the original photograph (width / height). The working
     /// raster can differ by a fraction of a pixel after rounding; exports and
     /// previews always use the source ratio so the picture is never stretched.
@@ -135,6 +155,15 @@ public struct LineArtwork: Sendable {
     public var pieceHeightMM: Double {
         settingsUsed.widthMM / aspectRatio
     }
+
+    /// Visual style of this artwork.
+    public var style: ArtStyle { settingsUsed.style }
+
+    /// Closed vector contours of an engraving (filled with the even-odd rule).
+    /// Empty for the essential single-line style.
+    public let engravingContours: [LinePath]
+    /// Fraction of the working canvas covered by ink in an engraving (0...1).
+    public let engravingFillRatio: Double
 
     public var sheetWidthMM: Double {
         settingsUsed.widthMM + 2 * settingsUsed.marginMM
@@ -217,7 +246,9 @@ public enum LineArtist {
                 durationSeconds: CFAbsoluteTimeGetCurrent() - startTime,
                 settingsUsed: clamped,
                 emptyReason: .noEdgesFound,
-                focusKind: .none
+                focusKind: .none,
+                engravingContours: [],
+                engravingFillRatio: 0
             )
         }
 
@@ -245,7 +276,9 @@ public enum LineArtist {
                 durationSeconds: CFAbsoluteTimeGetCurrent() - startTime,
                 settingsUsed: clamped,
                 emptyReason: reason,
-                focusKind: focusKind
+                focusKind: focusKind,
+                engravingContours: [],
+                engravingFillRatio: 0
             )
         }
 
@@ -278,7 +311,8 @@ public enum LineArtist {
                     analysis: analysis,
                     image: image,
                     fullWidth: workingWidth,
-                    fullHeight: workingHeight
+                    fullHeight: workingHeight,
+                    paddingFraction: clamped.style == .engraving ? 0.075 : 0.035
                 ) {
                     workingWidth = framed.width
                     workingHeight = framed.height
@@ -305,6 +339,7 @@ public enum LineArtist {
         ) else {
             return emptyResult(reason: .noEdgesFound)
         }
+        let rawCannyMask = skeleton.mask
 
         let focusKind = activeAnalysis?.focusKind ?? SubjectFocusKind.none
         var protectedMask: [Bool]?
@@ -433,6 +468,41 @@ public enum LineArtist {
             return emptyResult(reason: .tracingFailed, focusKind: focusKind)
         }
 
+        if clamped.style == .engraving {
+            guard let engraving = EngravingArtist.make(
+                grayscale: grayscale,
+                width: workingWidth,
+                height: workingHeight,
+                workingLongSide: workingLongSide,
+                analysis: activeAnalysis,
+                rawCannyMask: rawCannyMask,
+                linePath: traced.path,
+                settings: clamped
+            ) else {
+                return emptyResult(reason: .noEdgesFound, focusKind: focusKind)
+            }
+            return LineArtwork(
+                path: LinePath(start: .zero, segments: []),
+                workingWidth: Double(workingWidth),
+                workingHeight: Double(workingHeight),
+                sourceWidth: sourceWidth,
+                sourceHeight: sourceHeight,
+                crop: outputCrop,
+                bridgeCount: 0,
+                baseEdgeCount: traced.baseEdgeCount,
+                trailEdgeCount: traced.trailEdgeCount,
+                duplicateEdgeCount: 0,
+                uniqueLength: 0,
+                closedTrail: true,
+                durationSeconds: CFAbsoluteTimeGetCurrent() - startTime,
+                settingsUsed: clamped,
+                emptyReason: .none,
+                focusKind: focusKind,
+                engravingContours: engraving.contours,
+                engravingFillRatio: engraving.fillRatio
+            )
+        }
+
         return LineArtwork(
             path: traced.path,
             workingWidth: Double(workingWidth),
@@ -449,7 +519,9 @@ public enum LineArtist {
             durationSeconds: CFAbsoluteTimeGetCurrent() - startTime,
             settingsUsed: clamped,
             emptyReason: .none,
-            focusKind: focusKind
+            focusKind: focusKind,
+            engravingContours: [],
+            engravingFillRatio: 0
         )
     }
 
@@ -472,7 +544,8 @@ public enum LineArtist {
         analysis: SubjectAnalysis,
         image: CGImage,
         fullWidth: Int,
-        fullHeight: Int
+        fullHeight: Int,
+        paddingFraction: Double = 0.035
     ) -> FramedSubjects? {
         let sourceWidth = image.width
         let sourceHeight = image.height
@@ -503,7 +576,7 @@ public enum LineArtist {
         let subjectHeight = srcY1 - srcY0
         // Keep the complete blurred silhouette (and a little air) inside the
         // frame. Padding is proportional to the subject, clamped to the photo.
-        let pad = max(6, Int((Double(max(subjectWidth, subjectHeight)) * 0.035).rounded()))
+        let pad = max(6, Int((Double(max(subjectWidth, subjectHeight)) * paddingFraction).rounded()))
         srcX0 = max(0, srcX0 - pad)
         srcY0 = max(0, srcY0 - pad)
         srcX1 = min(sourceWidth, srcX1 + pad)

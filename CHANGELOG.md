@@ -3,6 +3,36 @@
 Todas as versões publicadas têm uma tag `vX.Y.Z` e uma release no GitHub com a app
 universal (Apple Silicon + Intel) pronta a transferir.
 
+## [1.5.0] — 2026-12-30
+
+### Novo — estilo Gravura (preto e branco)
+
+- **Segundo estilo exportável**, ao lado do Essencial: uma ilustração de aspeto
+  linoleogravura / carimbo, em preto puro sobre branco, a partir da mesma
+  fotografia.
+- No painel **Desenho** há agora um seletor **Essencial | Gravura**. A escolha
+  aplica-se à pré-visualização e à exportação.
+- **Como é construída:**
+  - Manchas pretas a partir das zonas escuras do sujeito (cabelo, fato, sombras
+    fortes), com limiar adaptativo Otsu limitado para manter o aspeto gráfico;
+  - cortes brancos ondulados e tracejados “escavados” nas manchas, mais os cortes
+    finos vindos das arestas reais da imagem;
+  - traço preto espesso da silhueta, do rosto humano/animal e dos grandes traços
+    internos do motor Essencial;
+  - raios de fundo em halo por trás do sujeito, sem tocar na silhueta nem
+    atravessar os rostos;
+  - vetorização em contornos fechados, preenchidos com regra `even-odd`
+    (os cortes brancos são buracos reais no preto).
+- **Exportação:** no estilo Gravura, o botão principal passa a **Exportar gravura
+  para 3D** — um `<path>` preenchido com `fill-rule="evenodd"`, em milímetros,
+  pronto a extrudar. O botão secundário **Exportar contornos** dá o mesmo desenho
+  sem preenchimento. Os nomes de ficheiro sugeridos passam a `-gravura-3d.svg` e
+  `-gravura-contornos.svg`.
+- O painel mostra estatísticas próprias da Gravura (formas fechadas e percentagem
+  de tinta) e o rodapé/atalhos adaptam-se ao estilo escolhido.
+- **108 verificações automáticas** (incluindo formas fechadas, regra even-odd e
+  rejeição de fotografias sem pessoas/animais no modo focado).
+
 ## [1.4.0] — 2026-12-30
 
 ### Alterado — retratos essenciais legíveis com traço grosso

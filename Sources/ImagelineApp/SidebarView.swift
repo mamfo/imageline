@@ -300,7 +300,7 @@ private final class GuideCardView: FlippedView {
 
     private let steps: [Step] = [
         Step(title: "Importe uma fotografia", detail: "JPG, PNG ou HEIC. Arraste o ficheiro para a janela ou use o botão."),
-        Step(title: "Ajuste o traço", detail: "Escolha o detalhe, a suavidade e a espessura da linha."),
+        Step(title: "Escolha o estilo", detail: "Linha essencial ou gravura preto e branco; ajuste o detalhe, a suavidade e a espessura."),
         Step(title: "Exporte em SVG", detail: "Em traço ou com contorno preenchido, pronto a extrudar.")
     ]
 
@@ -326,7 +326,7 @@ private final class GuideCardView: FlippedView {
         var total: CGFloat = 16 + 14 + 14
         for step in [
             "JPG, PNG ou HEIC. Arraste o ficheiro para a janela ou use o botão.",
-            "Escolha o detalhe, a suavidade e a espessura da linha.",
+            "Linha essencial ou gravura preto e branco; ajuste o detalhe, a suavidade e a espessura.",
             "Em traço ou com contorno preenchido, pronto a extrudar."
         ] {
             let h = textHeight(step, font: uiFont(11, weight: .regular), width: detailWidth, lineSpacing: 1.5)
@@ -396,11 +396,12 @@ private final class GuideCardView: FlippedView {
 // MARK: - Drawing controls
 
 final class DrawingControlsView: FlippedView {
-    static let height: CGFloat = 238
+    static let height: CGFloat = 288
 
     private let model: AppModel
     private let sectionLabel = makeLabel("DESENHO", font: uiFont(10.5, weight: .bold), color: Palette.secondaryInk)
     private let resetButton = DesignButton(title: "Repor", style: .ghost, fontSize: 11, onClick: {})
+    private let stylePicker = StylePickerView()
     private let focusTitle = makeLabel("Apenas pessoas e animais", font: uiFont(12.5, weight: .medium), color: Palette.ink)
     private let focusSubtitle = makeLabel("Ignora o fundo e enquadra o sujeito", font: uiFont(10.5, weight: .regular), color: Palette.faintInk)
     private let focusSwitch = FocusSwitchView()
@@ -428,6 +429,11 @@ final class DrawingControlsView: FlippedView {
         resetButton.toolTip = "Repor o detalhe, a suavidade, a limpeza e o foco"
         resetButton.setAccessibilityLabel("Repor ajustes de desenho")
 
+        stylePicker.style = model.settings.style
+        stylePicker.onChange = { [weak model] style in
+            model?.setStyle(style)
+        }
+
         focusSwitch.isOn = model.settings.focusOnSubjects
         focusSwitch.onChange = { [weak model] enabled in
             model?.setFocusOnSubjects(enabled)
@@ -435,6 +441,7 @@ final class DrawingControlsView: FlippedView {
 
         addSubview(sectionLabel)
         addSubview(resetButton)
+        addSubview(stylePicker)
         addSubview(focusTitle)
         addSubview(focusSubtitle)
         addSubview(focusSwitch)
@@ -450,10 +457,14 @@ final class DrawingControlsView: FlippedView {
 
     func refresh() {
         let settings = model.settings
+        stylePicker.style = settings.style
         focusSwitch.isOn = settings.focusOnSubjects
         detailSlider.configure(value: settings.detail, text: Fmt.percent(settings.detail))
         smoothnessSlider.configure(value: settings.smoothness, text: Fmt.percent(settings.smoothness))
         cleanupSlider.configure(value: settings.cleanup, text: Fmt.percent(settings.cleanup))
+        footnote.stringValue = settings.style == .engraving
+            ? "A gravura preenche com manchas pretas, cortes brancos e raios; o detalhe controla os traços."
+            : "O detalhe acrescenta grandes traços internos; a limpeza elimina os pequenos."
     }
 
     override func layout() {
@@ -461,15 +472,17 @@ final class DrawingControlsView: FlippedView {
         sectionLabel.frame = NSRect(x: 0, y: 1, width: 120, height: 14)
         resetButton.frame = NSRect(x: bounds.width - 58, y: -5, width: 60, height: 26)
 
-        focusTitle.frame = NSRect(x: 0, y: 25, width: max(80, bounds.width - 48), height: 16)
-        focusSubtitle.frame = NSRect(x: 0, y: 42, width: max(80, bounds.width - 48), height: 14)
-        focusSwitch.frame = NSRect(x: bounds.width - 40, y: 29, width: 40, height: 22)
+        stylePicker.frame = NSRect(x: 0, y: 22, width: bounds.width, height: StylePickerView.height)
+
+        focusTitle.frame = NSRect(x: 0, y: 68, width: max(80, bounds.width - 48), height: 16)
+        focusSubtitle.frame = NSRect(x: 0, y: 85, width: max(80, bounds.width - 48), height: 14)
+        focusSwitch.frame = NSRect(x: bounds.width - 40, y: 72, width: 40, height: 22)
 
         let sliderWidth = bounds.width
-        detailSlider.frame = NSRect(x: 0, y: 68, width: sliderWidth, height: LabeledSliderView.height)
-        smoothnessSlider.frame = NSRect(x: 0, y: 117, width: sliderWidth, height: LabeledSliderView.height)
-        cleanupSlider.frame = NSRect(x: 0, y: 166, width: sliderWidth, height: LabeledSliderView.height)
-        footnote.frame = NSRect(x: 0, y: 210, width: sliderWidth, height: 28)
+        detailSlider.frame = NSRect(x: 0, y: 109, width: sliderWidth, height: LabeledSliderView.height)
+        smoothnessSlider.frame = NSRect(x: 0, y: 158, width: sliderWidth, height: LabeledSliderView.height)
+        cleanupSlider.frame = NSRect(x: 0, y: 207, width: sliderWidth, height: LabeledSliderView.height)
+        footnote.frame = NSRect(x: 0, y: 251, width: sliderWidth, height: 34)
     }
 }
 
@@ -583,6 +596,13 @@ final class ExportFooterView: FlippedView {
         let enabled = model.canExport
         printButton.isEnabled = enabled
         strokeButton.isEnabled = enabled
+        if model.settings.style == .engraving {
+            printButton.updateTexts(title: "Exportar gravura para 3D", subtitle: "Preto e branco · para extrudar")
+            strokeButton.updateTexts(title: "Exportar contornos", subtitle: "Vetorial · sem preenchimento")
+        } else {
+            printButton.updateTexts(title: "Exportar SVG para 3D", subtitle: "Contorno preenchido · para extrudar")
+            strokeButton.updateTexts(title: "Exportar SVG em traço", subtitle: "Um só caminho · sem preenchimento")
+        }
         printButton.toolTip = tooltip(for: .printOutline)
         strokeButton.toolTip = tooltip(for: .stroke)
     }
@@ -592,6 +612,11 @@ final class ExportFooterView: FlippedView {
         if model.isGenerating { return "A aguardar o desenho atualizado…" }
         if !model.hasArtwork { return "Não há linhas suficientes para exportar." }
         if model.isExporting { return "A preparar o ficheiro…" }
+        if model.settings.style == .engraving {
+            return kind == .printOutline
+                ? "⇧⌘E · formas pretas preenchidas prontas a extrudar em 3D"
+                : "Contornos vetoriais da gravura, sem preenchimento"
+        }
         return kind == .printOutline
             ? "⇧⌘E · contorno preenchido ideal para extrudar em 3D"
             : "Um único caminho contínuo, sem preenchimento"

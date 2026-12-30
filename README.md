@@ -10,12 +10,14 @@ App nativa para macOS que transforma uma fotografia num desenho de **contornos
 essenciais** — silhueta, rosto e poucos traços que definem a pessoa ou o animal —
 e exporta o resultado em SVG pronto a imprimir em 3D.
 
+- **Dois estilos:** **Essencial** (um só traço contínuo) ou **Gravura** (preto e
+  branco, com manchas cheias, cortes brancos e raios de fundo).
 - **Só pessoas e animais:** o fundo é ignorado e a peça é enquadrada no sujeito
   (Vision, 100% local), sem margens vazias.
 - **Só contornos principais:** silhueta limpa + rosto legível + até 3 grandes
   traços internos por omissão. Sem textura, sem ramos estranhos, sem pontes retas.
-- **Um único traço contínuo:** todas as linhas pertencem ao mesmo caminho, pronto
-  a extrudar.
+- **Um único traço contínuo** no estilo Essencial; na Gravura, formas fechadas
+  preenchidas. Ambos exportam SVG pronto a imprimir em 3D.
 
 ![Ecrã inicial do Imageline](docs/screenshot-inicio.png)
 
@@ -25,8 +27,9 @@ e exporta o resultado em SVG pronto a imprimir em 3D.
 
 ![Pessoa e animal focados em conjunto; fundo ignorado](docs/screenshot-essencial-conjunto.png)
 
-*(As três últimas imagens são saídas reais do motor na versão 1.4.0, com os
-valores por omissão.)*
+![Gravura preto e branco: manchas pretas, cortes brancos e raios](docs/screenshot-gravura.png)
+
+*(As imagens de saída do motor são reais, com os valores por omissão.)*
 
 ---
 
@@ -68,11 +71,15 @@ Histórico completo em [CHANGELOG.md](CHANGELOG.md).
 1. **Importe uma fotografia** — botão **Escolher fotografia**, menu
    **Ficheiro → Importar fotografia…** (⌘O), ou arraste um ficheiro para a janela.
 2. **Ajuste no painel esquerdo:**
+   - **Estilo — Essencial / Gravura:** escolha entre a linha essencial contínua e
+     a gravura preto e branco.
    - **Apenas pessoas e animais** (ligado por omissão) — ignora o fundo, enquadra
      a peça no sujeito e desenha só pessoas e animais. Desligue para desenhar a
      fotografia inteira, com o enquadramento original.
-   - **Detalhe** — quantos grandes traços internos são acrescentados:
-     **0%** = só silhueta + rosto; **40%** (por omissão) = +3; **100%** = +8.
+   - **Detalhe** — no estilo Essencial, quantos grandes traços internos são
+     acrescentados: **0%** = só silhueta + rosto; **40%** (por omissão) = +3;
+     **100%** = +8. Na Gravura controla os traços de contorno que entram na
+     composição.
    - **Suavidade** — curvas mais limpas e redondas (55% por omissão).
    - **Limpeza** — remove esporões, micro-loops e componentes pequenas (65%).
    - **Largura da peça** — 80 a 300 mm (150 mm por omissão).
@@ -82,6 +89,9 @@ Histórico completo em [CHANGELOG.md](CHANGELOG.md).
 4. **Exporte:**
    - **Exportar SVG para 3D** (⇧⌘E) — contorno preenchido, pronto a extrudar.
    - **Exportar SVG em traço** — um único caminho contínuo, sem preenchimento.
+   - No estilo **Gravura**, os botões passam a **Exportar gravura para 3D**
+     (formas pretas cheias, `fill-rule="evenodd"`) e **Exportar contornos**
+     (contornos vetoriais sem preenchimento).
 
 ---
 
@@ -122,6 +132,38 @@ contam para o limite de traços internos.
 
 ---
 
+## Gravura preto e branco (v1.5.0)
+
+O estilo **Gravura** cria uma ilustração de aspeto linoleogravura / carimbo, em
+preto puro sobre branco, a partir da mesma fotografia:
+
+1. **Manchas pretas** — as zonas escuras do sujeito (cabelo, fato, sombras fortes)
+   passam a formas pretas cheias; a pele e a roupa clara ficam brancas. O limiar
+   é adaptado automaticamente à fotografia (Otsu), limitado para manter o aspeto
+   gráfico.
+2. **Cortes brancos** — sulcos ondulados e tracejados são “escavados” dentro das
+   manchas pretas, como numa gravura talhada à mão; as arestas reais da imagem
+   também abrem cortes finos onde existem.
+3. **Traço preto** — a silhueta, o rosto humano/animal e os grandes traços
+   internos do motor Essencial são desenhados a preto espesso.
+4. **Raios de fundo** — um halo de raios pretos irradia por trás do sujeito, sem
+   tocar na silhueta nem atravessar os rostos.
+5. **Vetorização** — o resultado é convertido em contornos fechados e exportado
+   como um caminho composto preenchido com a regra *even-odd* (os cortes brancos
+   são buracos reais no preto). O botão **Exportar contornos** dá o mesmo desenho
+   sem preenchimento, apenas linhas.
+
+A peça tem uma margem de respiro maior na Gravura (7,5% do sujeito) para os raios
+terem espaço. O botão **Original** continua a mostrar a mesma região enquadrada.
+
+**Dicas:** a Gravura funciona melhor com contraste claro entre pele/roupa clara e
+cabelo/peças escuras; sujeitos muito escuros ficam com grandes manchas pretas
+cortadas pelos sulcos, e sujeitos muito claros ficam sobretudo com contornos e
+raios. Ajuste a **Espessura da linha** para engrossar ou afinar contornos, cortes
+e raios em conjunto.
+
+---
+
 ## Foco em pessoas e animais
 
 Com **Apenas pessoas e animais** ligado, o pipeline começa por perceber o que está
@@ -146,8 +188,8 @@ outra fotografia ou desligar o foco. Tudo acontece localmente no Mac.
 
 | | **SVG para 3D** | **SVG em traço** |
 |---|---|---|
-| Aspeto | Contorno do traço expandido e preenchido | Linha central, com `stroke` |
-| Estrutura | Um `<path>` composto, preenchido (`fill-rule="nonzero"`) | Um `<path>` com **um único comando `M`** |
+| Estilo Essencial | Contorno do traço expandido e preenchido (`nonzero`) | Linha central: um `<path>` com **um único comando `M`** |
+| Estilo Gravura | Formas fechadas preenchidas, com buracos brancos (`evenodd`) | Contornos vetoriais das formas, sem preenchimento |
 | Fundo | Transparente | Transparente |
 | Unidades | Milímetros reais (`width="…mm"`, `viewBox` em mm) | Milímetros reais |
 | Ideal para | Tinkercad, Fusion 360, Blender, slicers e extrusão | Edição vetorial, plotters, CAD que expande traços |
@@ -196,8 +238,12 @@ rigidez, adicione uma base fina (0,6–1 mm) ou *brim* no slicer.
   nessa borda.
 - **Detalhe 0%** dá o aspeto mais minimalista (silhueta + rosto); aumente se quiser
   mais roupa/cabelo/objetos.
-- É arte de contornos, não sombreado tonal; não exporta STL diretamente; a app não
-  está notarizada.
+- Na **Gravura**, a quantidade de preto depende do contraste da fotografia: pele e
+  roupa claras contra cabelo/peças escuras dão o resultado mais próximo do exemplo
+  de referência. Para imprimir em 3D as formas pretas separadas (por exemplo, os
+  raios), use uma base fina comum ou uma brim no slicer.
+- É arte de contornos/gravura, não sombreado tonal; não exporta STL diretamente; a
+  app não está notarizada.
 
 ---
 
@@ -225,7 +271,7 @@ Swift + AppKit + CoreGraphics + Vision, sem dependências externas e sem Xcode
 ```bash
 ./scripts/build_app.sh               # build nativo + dist/Imageline.app + ZIP
 UNIVERSAL=1 ./scripts/build_app.sh   # binário universal
-swift run ImagelineChecks            # 85 verificações automáticas
+swift run ImagelineChecks            # 108 verificações automáticas
 python3 scripts/make_icon.py         # ícone
 ```
 
@@ -247,6 +293,7 @@ Sources/
     SubjectIsolation.swift  Vision: pessoas/animais, silhueta, rostos/poses
     LineTracer.swift        Grafo, poda, seleção essencial, pontes curvas, Euler
     LineArtist.swift        Silhueta, rasterização semântica, orquestração
+    EngravingArtist.swift   Gravura: manchas, cortes brancos, raios, vetorização
     SVGExporter.swift       SVG em traço e contorno preenchido
     ImageLoader.swift       Leitura via ImageIO com orientação EXIF
   ImagelineApp/             Interface AppKit (painel, pré-visualização, atualizações)

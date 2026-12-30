@@ -181,6 +181,16 @@ final class AppModel {
         }
     }
 
+    func setStyle(_ style: ArtStyle) {
+        guard settings.style != style else { return }
+        settings.style = style
+        if photo != nil {
+            scheduleRegeneration()
+        } else {
+            notify()
+        }
+    }
+
     func setShowOriginal(_ value: Bool) {
         guard showOriginal != value else { return }
         showOriginal = value
@@ -237,16 +247,31 @@ final class AppModel {
     func export(_ kind: ExportKind) {
         guard let artwork, !artwork.isEmpty, !isExporting, !isGenerating else { return }
 
+        let isEngraving = artwork.style == .engraving
         let panel = NSSavePanel()
-        panel.title = kind.panelTitle
+        panel.title = isEngraving
+            ? (kind == .printOutline ? "Exportar gravura para 3D" : "Exportar contornos da gravura")
+            : kind.panelTitle
         panel.prompt = "Exportar"
-        panel.message = kind == .printOutline
-            ? "Contorno preenchido, pronto a extrudar num programa de modelação 3D."
-            : "Um único caminho contínuo, sem preenchimento."
+        if isEngraving {
+            panel.message = kind == .printOutline
+                ? "Gravura preto e branco em formas fechadas, pronta a extrudar num programa de modelação 3D."
+                : "Contornos vetoriais da gravura, sem preenchimento."
+        } else {
+            panel.message = kind == .printOutline
+                ? "Contorno preenchido, pronto a extrudar num programa de modelação 3D."
+                : "Um único caminho contínuo, sem preenchimento."
+        }
         panel.allowedContentTypes = [.svg]
         panel.canCreateDirectories = true
         panel.isExtensionHidden = false
-        panel.nameFieldStringValue = (photo?.baseName ?? "imageline") + kind.fileSuffix
+        let suffix: String
+        if isEngraving {
+            suffix = kind == .printOutline ? "-gravura-3d.svg" : "-gravura-contornos.svg"
+        } else {
+            suffix = kind.fileSuffix
+        }
+        panel.nameFieldStringValue = (photo?.baseName ?? "imageline") + suffix
 
         guard panel.runModal() == .OK, let chosenURL = panel.url else { return }
         let destination = chosenURL.pathExtension.lowercased() == "svg"
@@ -273,7 +298,10 @@ final class AppModel {
                 if let failureMessage {
                     self.onError?(failureMessage)
                 } else {
-                    self.onToast?(exportKind.successTitle, destination.lastPathComponent)
+                    let successTitle = isEngraving
+                        ? (exportKind == .printOutline ? "Gravura 3D exportada" : "Contornos exportados")
+                        : exportKind.successTitle
+                    self.onToast?(successTitle, destination.lastPathComponent)
                 }
             }
         }

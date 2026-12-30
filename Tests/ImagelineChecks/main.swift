@@ -122,12 +122,22 @@ func renderPreviewPNG(artwork: LineArtwork, to url: URL) {
     // top-left coordinate system used by the photo and the SVG.
     context.translateBy(x: 0, y: CGFloat(height))
     context.scaleBy(x: 2, y: -2)
-    context.addPath(artwork.path.cgPath())
-    context.setStrokeColor(CGColor(red: 0.11, green: 0.10, blue: 0.09, alpha: 1))
-    context.setLineWidth(CGFloat(artwork.settingsUsed.lineWidthMM / 1.4))
-    context.setLineCap(.round)
-    context.setLineJoin(.round)
-    context.strokePath()
+    if artwork.style == .engraving {
+        let fillPath = CGMutablePath()
+        for loop in artwork.engravingContours {
+            fillPath.addPath(loop.cgPath())
+        }
+        context.addPath(fillPath)
+        context.setFillColor(CGColor(red: 0.11, green: 0.10, blue: 0.09, alpha: 1))
+        context.drawPath(using: .eoFill)
+    } else {
+        context.addPath(artwork.path.cgPath())
+        context.setStrokeColor(CGColor(red: 0.11, green: 0.10, blue: 0.09, alpha: 1))
+        context.setLineWidth(CGFloat(artwork.settingsUsed.lineWidthMM / 1.4))
+        context.setLineCap(.round)
+        context.setLineJoin(.round)
+        context.strokePath()
+    }
     guard let image = context.makeImage(),
           let destination = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) else { return }
     CGImageDestinationAddImage(destination, image, nil)
@@ -304,6 +314,7 @@ runCheck("small images are handled and upscaled consistently") {
 runCheck("defaults focus only on people and animals") {
     let defaults = LineArtSettings()
     expect(defaults.focusOnSubjects, "subject focus must be on by default")
+    expect(defaults.style == .essential, "essential line style must be the default")
     expectClose(defaults.lineWidthMM, 1.4)
     expectClose(defaults.widthMM, 150)
 }
@@ -323,6 +334,37 @@ runCheck("turning focus off restores whole-photo tracing") {
     expect(!artwork.isEmpty, "with focus off the synthetic shapes should be traced")
     expectEqual(artwork.emptyReason, EmptyArtworkReason.none)
     expectEqual(artwork.focusKind, SubjectFocusKind.none)
+}
+
+runCheck("engraving style produces filled closed contours") {
+    let photo = makeSyntheticPhoto()
+    let settings = LineArtSettings(focusOnSubjects: false, style: .engraving)
+    let artwork = LineArtist.generate(image: photo, settings: settings)
+    expect(!artwork.isEmpty, "engraving should produce ink shapes")
+    expect(artwork.style == .engraving, "artwork style should be engraving")
+    expect(!artwork.engravingContours.isEmpty, "engraving needs closed contours")
+    expect(artwork.curveCount > 0, "engraving contours should have curves")
+    expect(artwork.engravingFillRatio > 0 && artwork.engravingFillRatio < 1, "ink coverage should be a fraction")
+    for contour in artwork.engravingContours {
+        expectClose(contour.end.x, contour.start.x)
+        expectClose(contour.end.y, contour.start.y)
+    }
+    let svg3D = try SVGExporter.makeSVG(artwork: artwork, mode: .printOutline)
+    expect(svg3D.contains("fill-rule=\"evenodd\""), "engraving fill needs even-odd holes")
+    expect(svg3D.contains("id=\"gravura-para-3d\""), "engraving print path missing")
+    expect(svg3D.contains(" Z "), "engraving contours must close")
+    let svgStroke = try SVGExporter.makeSVG(artwork: artwork, mode: .stroke)
+    expect(svgStroke.contains("fill=\"none\""), "engraving outline export must not fill")
+    expect(svgStroke.contains("id=\"contornos-gravura\""), "engraving outline path missing")
+}
+
+runCheck("engraving with subject focus rejects photos without people or animals") {
+    let artwork = LineArtist.generate(
+        image: makeSyntheticPhoto(),
+        settings: LineArtSettings(style: .engraving)
+    )
+    expect(artwork.isEmpty, "synthetic shapes should stay ignored in engraving focus mode")
+    expectEqual(artwork.emptyReason, .noSubjectDetected)
 }
 
 // MARK: - Optional real-photo probe
@@ -348,13 +390,17 @@ if let photoPath = ProcessInfo.processInfo.environment["IMAGELINE_TEST_PHOTO"], 
     let focus = (ProcessInfo.processInfo.environment["IMAGELINE_FOCUS"] ?? "1") != "0"
     let widthMM = Double(ProcessInfo.processInfo.environment["IMAGELINE_WIDTH"] ?? "150") ?? 150
     let lineWidthMM = Double(ProcessInfo.processInfo.environment["IMAGELINE_LINE"] ?? "1.4") ?? 1.4
+    let style: ArtStyle = (ProcessInfo.processInfo.environment["IMAGELINE_STYLE"] ?? "").lowercased().hasPrefix("grav")
+        ? .engraving
+        : .essential
     let settings = LineArtSettings(
         detail: detail,
         smoothness: smoothness,
         cleanup: cleanup,
         lineWidthMM: lineWidthMM,
         widthMM: widthMM,
-        focusOnSubjects: focus
+        focusOnSubjects: focus,
+        style: style
     )
 
     for url in photoURLs {
