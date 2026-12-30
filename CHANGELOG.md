@@ -3,6 +3,29 @@
 Todas as versões publicadas têm uma tag `vX.Y.Z` e uma release no GitHub com a app
 universal (Apple Silicon + Intel) pronta a transferir.
 
+## [1.7.0] — 2026-12-30
+
+### Novo — estilo Contornos
+
+- **Terceiro estilo: Contornos.** Traça o desenho pelas linhas reais da
+  fotografia — cabelo, perfil, roupa, punhos, braços, mãos e dobras — em vez de
+  o reduzir à silhueta e a três traços internos. As arestas Canny–Scharr dentro
+  da máscara de pessoas/animais passam pelo mesmo pipeline de limpeza, pontes
+  tangentes, suavização e traço de Euler: continua a ser **um único caminho
+  contínuo, sem linhas soltas**.
+- O seletor de estilo no painel passa a ter três opções: **Essencial |
+  Contornos | Gravura**. O **Detalhe** controla a quantidade de arestas reais no
+  estilo Contornos; a **Limpeza** remove ruído pequeno e a **Espessura da linha**
+  ajuda quando há linhas muito juntas.
+- Exportação igual à do Essencial: **SVG para 3D** (contorno preenchido) e
+  **SVG em traço** (um só caminho).
+- **Rostos mais pequenos em fotografias altas:** o filtro de tamanho mínimo do
+  `VNDetectFaceLandmarksRequest` passou a ser medido em píxeis de trabalho (18 px)
+  em vez de 12% da altura da imagem. Rostos com ~9% da altura (fotografias de
+  corpo inteiro, casais abraçados, planos afastados) passam a receber olhos,
+  sobrancelhas, nariz e boca no Essencial e na Gravura.
+- **114 verificações automáticas** (incluindo o estilo Contornos).
+
 ## [1.6.0] — 2026-12-30
 
 ### Novo — atualizações automáticas

@@ -524,10 +524,15 @@ final class StylePickerView: FlippedView {
         container.fill()
 
         let inset: CGFloat = 3
-        let segmentWidth = (bounds.width - inset * 2) / 2
-        let isEngraving = style == .engraving
+        let segmentWidth = (bounds.width - inset * 2) / 3
+        let selectedIndex: Int
+        switch style {
+        case .essential: selectedIndex = 0
+        case .contours: selectedIndex = 1
+        case .engraving: selectedIndex = 2
+        }
         let selectedRect = NSRect(
-            x: inset + (isEngraving ? segmentWidth : 0),
+            x: inset + segmentWidth * CGFloat(selectedIndex),
             y: inset,
             width: segmentWidth,
             height: bounds.height - inset * 2
@@ -535,28 +540,37 @@ final class StylePickerView: FlippedView {
         Palette.ink.setFill()
         NSBezierPath(roundedRect: selectedRect, xRadius: 8, yRadius: 8).fill()
 
-        let font = uiFont(12, weight: .semibold)
+        let font = uiFont(11.5, weight: .semibold)
         let lineHeight = singleLineHeight(font)
 
         func drawSegment(title: String, icon: String, index: Int, selected: Bool) {
             let color = selected ? NSColor.white : Palette.secondaryInk
             let textW = textWidth(title, font: font)
-            let total = 13 + 5 + textW
+            let total = 12 + 4 + textW
             let originX = inset + segmentWidth * CGFloat(index) + (segmentWidth - total) / 2
-            let iconRect = NSRect(x: originX, y: (bounds.height - 14) / 2, width: 13, height: 14)
-            drawSymbol(icon, in: iconRect, pointSize: 10.5, weight: .semibold, color: color)
-            let textRect = NSRect(x: originX + 18, y: (bounds.height - lineHeight) / 2, width: textW + 2, height: lineHeight)
+            let iconRect = NSRect(x: originX, y: (bounds.height - 13) / 2, width: 12, height: 13)
+            drawSymbol(icon, in: iconRect, pointSize: 9.5, weight: .semibold, color: color)
+            let textRect = NSRect(x: originX + 16, y: (bounds.height - lineHeight) / 2, width: textW + 2, height: lineHeight)
             (title as NSString).draw(in: textRect, withAttributes: [.font: font, .foregroundColor: color])
         }
 
-        drawSegment(title: "Essencial", icon: "scribble", index: 0, selected: !isEngraving)
-        drawSegment(title: "Gravura", icon: "circle.lefthalf.filled", index: 1, selected: isEngraving)
+        drawSegment(title: "Essencial", icon: "scribble", index: 0, selected: selectedIndex == 0)
+        drawSegment(title: "Contornos", icon: "pencil.tip", index: 1, selected: selectedIndex == 1)
+        drawSegment(title: "Gravura", icon: "circle.lefthalf.filled", index: 2, selected: selectedIndex == 2)
     }
 
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
         guard bounds.contains(point) else { return }
-        let newStyle: ArtStyle = point.x > bounds.midX ? .engraving : .essential
+        let third = bounds.width / 3
+        let newStyle: ArtStyle
+        if point.x < third {
+            newStyle = .essential
+        } else if point.x < third * 2 {
+            newStyle = .contours
+        } else {
+            newStyle = .engraving
+        }
         if newStyle != style {
             style = newStyle
             onChange?(newStyle)

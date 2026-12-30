@@ -300,7 +300,7 @@ private final class GuideCardView: FlippedView {
 
     private let steps: [Step] = [
         Step(title: "Importe uma fotografia", detail: "JPG, PNG ou HEIC. Arraste o ficheiro para a janela ou use o botão."),
-        Step(title: "Escolha o estilo", detail: "Linha essencial ou gravura preto e branco; ajuste o detalhe, a suavidade e a espessura."),
+        Step(title: "Escolha o estilo", detail: "Linha essencial, contornos ou gravura preto e branco; ajuste o detalhe, a suavidade e a espessura."),
         Step(title: "Exporte em SVG", detail: "Em traço ou com contorno preenchido, pronto a extrudar.")
     ]
 
@@ -326,7 +326,7 @@ private final class GuideCardView: FlippedView {
         var total: CGFloat = 16 + 14 + 14
         for step in [
             "JPG, PNG ou HEIC. Arraste o ficheiro para a janela ou use o botão.",
-            "Linha essencial ou gravura preto e branco; ajuste o detalhe, a suavidade e a espessura.",
+            "Linha essencial, contornos ou gravura preto e branco; ajuste o detalhe, a suavidade e a espessura.",
             "Em traço ou com contorno preenchido, pronto a extrudar."
         ] {
             let h = textHeight(step, font: uiFont(11, weight: .regular), width: detailWidth, lineSpacing: 1.5)
@@ -462,9 +462,14 @@ final class DrawingControlsView: FlippedView {
         detailSlider.configure(value: settings.detail, text: Fmt.percent(settings.detail))
         smoothnessSlider.configure(value: settings.smoothness, text: Fmt.percent(settings.smoothness))
         cleanupSlider.configure(value: settings.cleanup, text: Fmt.percent(settings.cleanup))
-        footnote.stringValue = settings.style == .engraving
-            ? "A gravura preenche com manchas pretas, cortes brancos e raios; o detalhe controla os traços."
-            : "O detalhe acrescenta grandes traços internos; a limpeza elimina os pequenos."
+        switch settings.style {
+        case .engraving:
+            footnote.stringValue = "A gravura preenche com manchas pretas, cortes brancos e raios; o detalhe controla os traços."
+        case .contours:
+            footnote.stringValue = "Os contornos seguem o traço real da fotografia; o detalhe acrescenta arestas e a limpeza remove ruído."
+        case .essential:
+            footnote.stringValue = "O detalhe acrescenta grandes traços internos; a limpeza elimina os pequenos."
+        }
     }
 
     override func layout() {

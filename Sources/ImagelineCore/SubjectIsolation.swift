@@ -363,7 +363,13 @@ enum SubjectDetector {
                 for face in faceRequest.results ?? [] {
                     guard face.confidence >= 0.60, let landmarks = face.landmarks else { continue }
                     let box = face.boundingBox
-                    guard box.width >= 0.08, box.height >= 0.12, box.width <= 0.98, box.height <= 0.98 else { continue }
+                    // Size filter in working pixels rather than fractions of the
+                    // whole photo: in tall full-body shots a perfectly usable
+                    // face is only ~9% of the image height.
+                    let faceWidthPx = Double(box.width) * Double(width)
+                    let faceHeightPx = Double(box.height) * Double(height)
+                    guard faceWidthPx >= 18, faceHeightPx >= 18,
+                          box.width <= 0.98, box.height <= 0.98 else { continue }
 
                     func workingPoint(_ point: CGPoint) -> Vec2 {
                         let normalizedX = Double(box.minX + point.x * box.width)

@@ -8,6 +8,9 @@ public enum ArtStyle: String, CaseIterable, Sendable {
     /// Essential single-line portrait: clean silhouette, face marks and a few
     /// defining interior strokes.
     case essential
+    /// Complete contour tracing: hair, face, clothing and arm contours from
+    /// the photo's real edges, cleaned and joined into one continuous line.
+    case contours
     /// Black-and-white relief print: filled black masses (hair, dark clothing),
     /// carved white lines, bold contours and a sunburst behind the subject.
     case engraving
@@ -348,7 +351,8 @@ public enum LineArtist {
 
         if let analysis = activeAnalysis,
            analysis.width == workingWidth,
-           analysis.height == workingHeight {
+           analysis.height == workingHeight,
+           clamped.style != .contours {
             let pixelCount = workingWidth * workingHeight
             let unit = workingLongSide / 640.0
             // A stronger blur of the soft foreground mask rounds pixel
@@ -452,6 +456,21 @@ public enum LineArtist {
                 if skeleton.pixelCount == 0 {
                     return emptyResult(reason: .noEdgesFound, focusKind: focusKind)
                 }
+            }
+        } else if clamped.style == .contours,
+                  let analysis = activeAnalysis,
+                  analysis.width == workingWidth,
+                  analysis.height == workingHeight {
+            // Complete contour tracing: keep the real image edges (Canny)
+            // inside the subject region, without thinning them down to the
+            // essential silhouette + three interior strokes.
+            for index in 0..<skeleton.mask.count where skeleton.mask[index] != 0 {
+                if analysis.mask[index] <= 0.5 {
+                    skeleton.mask[index] = 0
+                }
+            }
+            if skeleton.pixelCount == 0 {
+                return emptyResult(reason: .noEdgesFound, focusKind: focusKind)
             }
         }
 

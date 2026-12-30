@@ -336,6 +336,21 @@ runCheck("turning focus off restores whole-photo tracing") {
     expectEqual(artwork.focusKind, SubjectFocusKind.none)
 }
 
+runCheck("contours style keeps the edge network as one continuous line") {
+    let photo = makeSyntheticPhoto()
+    let artwork = LineArtist.generate(
+        image: photo,
+        settings: LineArtSettings(focusOnSubjects: false, style: .contours)
+    )
+    expect(!artwork.isEmpty, "contours style should produce lines")
+    expect(artwork.style == .contours, "artwork style should be contours")
+    expect(artwork.engravingContours.isEmpty, "contours style must not use engraving shapes")
+    expect(artwork.path.segments.count > 8, "contours style should trace the full edge network")
+    let svg = try SVGExporter.makeSVG(artwork: artwork, mode: .stroke)
+    expect(svg.contains("id=\"linha-continua\""), "contours stroke path missing")
+    expect(svg.contains("fill=\"none\""), "contours stroke export must not fill")
+}
+
 runCheck("engraving style produces filled closed contours") {
     let photo = makeSyntheticPhoto()
     let settings = LineArtSettings(focusOnSubjects: false, style: .engraving)
@@ -390,9 +405,15 @@ if let photoPath = ProcessInfo.processInfo.environment["IMAGELINE_TEST_PHOTO"], 
     let focus = (ProcessInfo.processInfo.environment["IMAGELINE_FOCUS"] ?? "1") != "0"
     let widthMM = Double(ProcessInfo.processInfo.environment["IMAGELINE_WIDTH"] ?? "150") ?? 150
     let lineWidthMM = Double(ProcessInfo.processInfo.environment["IMAGELINE_LINE"] ?? "1.4") ?? 1.4
-    let style: ArtStyle = (ProcessInfo.processInfo.environment["IMAGELINE_STYLE"] ?? "").lowercased().hasPrefix("grav")
-        ? .engraving
-        : .essential
+    let styleRaw = (ProcessInfo.processInfo.environment["IMAGELINE_STYLE"] ?? "").lowercased()
+    let style: ArtStyle
+    if styleRaw.hasPrefix("grav") {
+        style = .engraving
+    } else if styleRaw.hasPrefix("cont") {
+        style = .contours
+    } else {
+        style = .essential
+    }
     let settings = LineArtSettings(
         detail: detail,
         smoothness: smoothness,

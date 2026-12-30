@@ -10,8 +10,10 @@ App nativa para macOS que transforma uma fotografia num desenho de **contornos
 essenciais** — silhueta, rosto e poucos traços que definem a pessoa ou o animal —
 e exporta o resultado em SVG pronto a imprimir em 3D.
 
-- **Dois estilos:** **Essencial** (um só traço contínuo) ou **Gravura** (preto e
-  branco, com manchas cheias, cortes brancos e raios de fundo).
+- **Três estilos:** **Essencial** (um só traço contínuo com o essencial),
+  **Contornos** (traça os contornos reais do sujeito — cabelo, rosto, roupa,
+  braços e mãos — também num só traço contínuo) ou **Gravura** (preto e branco,
+  com manchas cheias, cortes brancos e raios de fundo).
 - **Só pessoas e animais:** o fundo é ignorado e a peça é enquadrada no sujeito
   (Vision, 100% local), sem margens vazias.
 - **Só contornos principais:** silhueta limpa + rosto legível + até 3 grandes
@@ -26,6 +28,8 @@ e exporta o resultado em SVG pronto a imprimir em 3D.
 ![Animal essencial: silhueta, olhos, nariz, boca e orelhas](docs/screenshot-essencial-animal.png)
 
 ![Pessoa e animal focados em conjunto; fundo ignorado](docs/screenshot-essencial-conjunto.png)
+
+![Contornos: cabelo, rosto, roupa e braços traçados num só caminho](docs/screenshot-contornos.png)
 
 ![Gravura preto e branco: manchas pretas, cortes brancos e raios](docs/screenshot-gravura.png)
 
@@ -87,15 +91,17 @@ Histórico completo em [CHANGELOG.md](CHANGELOG.md).
 1. **Importe uma fotografia** — botão **Escolher fotografia**, menu
    **Ficheiro → Importar fotografia…** (⌘O), ou arraste um ficheiro para a janela.
 2. **Ajuste no painel esquerdo:**
-   - **Estilo — Essencial / Gravura:** escolha entre a linha essencial contínua e
-     a gravura preto e branco.
+   - **Estilo — Essencial / Contornos / Gravura:** escolha entre a linha
+     essencial contínua, o traço dos contornos reais do sujeito e a gravura
+     preto e branco.
    - **Apenas pessoas e animais** (ligado por omissão) — ignora o fundo, enquadra
      a peça no sujeito e desenha só pessoas e animais. Desligue para desenhar a
      fotografia inteira, com o enquadramento original.
    - **Detalhe** — no estilo Essencial, quantos grandes traços internos são
      acrescentados: **0%** = só silhueta + rosto; **40%** (por omissão) = +3;
-     **100%** = +8. Na Gravura controla os traços de contorno que entram na
-     composição.
+     **100%** = +8. No estilo Contornos controla quantas arestas reais entram
+     (0% = traço mais limpo, 100% = mais pormenores). Na Gravura controla os
+     traços de contorno que entram na composição.
    - **Suavidade** — curvas mais limpas e redondas (55% por omissão).
    - **Limpeza** — remove esporões, micro-loops e componentes pequenas (65%).
    - **Largura da peça** — 80 a 300 mm (150 mm por omissão).
@@ -145,6 +151,33 @@ com o que define a pessoa ou o animal.
 
 Os traços semânticos (silhueta, rosto humano/animal) são protegidos da poda e não
 contam para o limite de traços internos.
+
+---
+
+## Contornos (v1.7.0)
+
+O estilo **Contornos** traça o desenho pelas linhas reais da fotografia em vez
+de o reduzir à silhueta e ao rosto:
+
+1. **Deteção de arestas** — o detector Canny–Scharr interno encontra as linhas
+   de contraste da imagem.
+2. **Só o sujeito** — as arestas fora da máscara de pessoas/animais são
+   descartadas; o enquadramento automático no sujeito mantém-se.
+3. **Traço de contornos** — cabelo, perfil, roupa, punhos, braços, mãos e
+   dobras entram como linhas finas; em vez de escolher só 3 traços internos como
+   no Essencial, ficam todos os contornos que sobrevivem à limpeza.
+4. **Limpeza e ligação** — esporões curtos, micro-loops e ruído pequeno são
+   removidos conforme o **Detalhe** e a **Limpeza**; os fragmentos restantes são
+   ligados por curvas tangentes e um traço de Euler: **um único caminho
+   contínuo**, sem linhas soltas.
+5. **Exportação igual à do Essencial** — **Exportar SVG para 3D** (contorno
+   preenchido) ou **Exportar SVG em traço** (um só caminho, sem preenchimento).
+
+É a escolha indicada quando as pessoas se abraçam ou tocam, quando os rostos
+estão de perfil, inclinados ou escondidos, ou quando queres cabelo, roupa e mãos
+desenhados. Para um traço mais limpo, baixe o **Detalhe** (por exemplo 35–45%) ou
+suba a **Limpeza**; para mais pormenores, aumente o **Detalhe** (65–80%). Se as
+linhas ficarem muito juntas, reduza a **Espessura da linha** (0,8–1,0 mm).
 
 ---
 
@@ -204,7 +237,7 @@ outra fotografia ou desligar o foco. Tudo acontece localmente no Mac.
 
 | | **SVG para 3D** | **SVG em traço** |
 |---|---|---|
-| Estilo Essencial | Contorno do traço expandido e preenchido (`nonzero`) | Linha central: um `<path>` com **um único comando `M`** |
+| Estilo Essencial / Contornos | Contorno do traço expandido e preenchido (`nonzero`) | Linha central: um `<path>` com **um único comando `M`** |
 | Estilo Gravura | Formas fechadas preenchidas, com buracos brancos (`evenodd`) | Contornos vetoriais das formas, sem preenchimento |
 | Fundo | Transparente | Transparente |
 | Unidades | Milímetros reais (`width="…mm"`, `viewBox` em mm) | Milímetros reais |
@@ -287,7 +320,7 @@ Swift + AppKit + CoreGraphics + Vision, sem dependências externas e sem Xcode
 ```bash
 ./scripts/build_app.sh               # build nativo + dist/Imageline.app + ZIP
 UNIVERSAL=1 ./scripts/build_app.sh   # binário universal
-swift run ImagelineChecks            # 108 verificações automáticas
+swift run ImagelineChecks            # 114 verificações automáticas
 python3 scripts/make_icon.py         # ícone
 ```
 
