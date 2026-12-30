@@ -198,8 +198,8 @@ enum LineTracer {
         )
 
         let smoothing = min(1, max(0, smoothness))
-        let smoothingIterations = 2 + Int((smoothing * 2.0).rounded())
-        let epsilon = 0.50 + 0.50 * smoothing
+        let smoothingIterations = 2 + Int((smoothing * 3.0).rounded())
+        let epsilon = (0.85 + 0.85 * smoothing) * unit
         debugLog("components=\(componentsInfo.components.count) bridges=\(bridges.count)")
         let attachmentResult = splitChains(
             chains: tracingChains,

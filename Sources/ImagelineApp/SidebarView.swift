@@ -402,7 +402,7 @@ final class DrawingControlsView: FlippedView {
     private let sectionLabel = makeLabel("DESENHO", font: uiFont(10.5, weight: .bold), color: Palette.secondaryInk)
     private let resetButton = DesignButton(title: "Repor", style: .ghost, fontSize: 11, onClick: {})
     private let focusTitle = makeLabel("Apenas pessoas e animais", font: uiFont(12.5, weight: .medium), color: Palette.ink)
-    private let focusSubtitle = makeLabel("Ignora o fundo da fotografia", font: uiFont(10.5, weight: .regular), color: Palette.faintInk)
+    private let focusSubtitle = makeLabel("Ignora o fundo e enquadra o sujeito", font: uiFont(10.5, weight: .regular), color: Palette.faintInk)
     private let focusSwitch = FocusSwitchView()
     private let detailSlider: LabeledSliderView
     private let smoothnessSlider: LabeledSliderView

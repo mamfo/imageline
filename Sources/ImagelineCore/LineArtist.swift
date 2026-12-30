@@ -75,6 +75,25 @@ public enum EmptyArtworkReason: Equatable, Sendable {
     case tracingFailed
 }
 
+/// The part of the source photograph that makes up the finished piece,
+/// normalised to 0...1. When subject focus is on, the piece is framed around
+/// the detected people/animals instead of keeping empty background margins.
+public struct ArtworkCrop: Equatable, Sendable {
+    public let x: Double
+    public let y: Double
+    public let width: Double
+    public let height: Double
+
+    public static let full = ArtworkCrop(x: 0, y: 0, width: 1, height: 1)
+
+    public init(x: Double, y: Double, width: Double, height: Double) {
+        self.x = min(max(x, 0), 1)
+        self.y = min(max(y, 0), 1)
+        self.width = min(max(width, 1e-6), 1 - self.x)
+        self.height = min(max(height, 1e-6), 1 - self.y)
+    }
+}
+
 /// The complete result: one continuous path plus everything the interface
 /// needs to describe and export it.
 public struct LineArtwork: Sendable {
@@ -84,6 +103,8 @@ public struct LineArtwork: Sendable {
     public let workingHeight: Double
     public let sourceWidth: Int
     public let sourceHeight: Int
+    /// Normalised region of the source that the piece represents.
+    public let crop: ArtworkCrop
     public let bridgeCount: Int
     public let baseEdgeCount: Int
     public let trailEdgeCount: Int
@@ -104,7 +125,9 @@ public struct LineArtwork: Sendable {
     /// raster can differ by a fraction of a pixel after rounding; exports and
     /// previews always use the source ratio so the picture is never stretched.
     public var aspectRatio: Double {
-        Double(max(sourceWidth, 1)) / Double(max(sourceHeight, 1))
+        let width = Double(max(sourceWidth, 1)) * crop.width
+        let height = Double(max(sourceHeight, 1)) * crop.height
+        return width / max(height, 1e-9)
     }
 
     /// Height of the finished piece in millimetres, preserving the photo's
@@ -184,6 +207,7 @@ public enum LineArtist {
                 workingHeight: 1,
                 sourceWidth: sourceWidth,
                 sourceHeight: sourceHeight,
+                crop: .full,
                 bridgeCount: 0,
                 baseEdgeCount: 0,
                 trailEdgeCount: 0,
@@ -198,9 +222,11 @@ public enum LineArtist {
         }
 
         let dimensions = workingDimensions(for: image)
-        let workingWidth = dimensions.width
-        let workingHeight = dimensions.height
-        let workingLongSide = dimensions.longSide
+        var workingWidth = dimensions.width
+        var workingHeight = dimensions.height
+        var workingLongSide = dimensions.longSide
+        var outputCrop = ArtworkCrop.full
+        var tracingImage = image
 
         func emptyResult(reason: EmptyArtworkReason, focusKind: SubjectFocusKind = .none) -> LineArtwork {
             LineArtwork(
@@ -209,6 +235,7 @@ public enum LineArtist {
                 workingHeight: Double(workingHeight),
                 sourceWidth: sourceWidth,
                 sourceHeight: sourceHeight,
+                crop: outputCrop,
                 bridgeCount: 0,
                 baseEdgeCount: 0,
                 trailEdgeCount: 0,
@@ -244,12 +271,28 @@ public enum LineArtist {
                 return emptyResult(reason: .subjectAnalysisFailed, focusKind: .none)
             case .isolated:
                 activeAnalysis = analysis
+                // Frame the piece around the detected subjects. This removes
+                // the empty background margins and makes the drawing fill the
+                // requested width, so the thick line stays legible on faces.
+                if let framed = prepareSubjectCrop(
+                    analysis: analysis,
+                    image: image,
+                    fullWidth: workingWidth,
+                    fullHeight: workingHeight
+                ) {
+                    workingWidth = framed.width
+                    workingHeight = framed.height
+                    workingLongSide = Double(max(framed.width, framed.height))
+                    activeAnalysis = framed.analysis
+                    outputCrop = framed.crop
+                    tracingImage = framed.image
+                }
             case .notRequested:
                 break
             }
         }
 
-        guard let grayscale = ImageProcessor.grayscale(from: image, width: workingWidth, height: workingHeight) else {
+        guard let grayscale = ImageProcessor.grayscale(from: tracingImage, width: workingWidth, height: workingHeight) else {
             return emptyResult(reason: .noEdgesFound)
         }
 
@@ -273,16 +316,18 @@ public enum LineArtist {
            analysis.height == workingHeight {
             let pixelCount = workingWidth * workingHeight
             let unit = workingLongSide / 640.0
-            // A light blur of the soft foreground mask rounds pixel stair-steps
-            // and small segmentation nicks before the outer boundary is taken.
+            // A stronger blur of the soft foreground mask rounds pixel
+            // stair-steps, hair wisps and small segmentation nicks before the
+            // outer boundary is taken. The result is a calm, minimal outline
+            // rather than a bumpy tracing of the raw mask.
             let softMask = ImageProcessor.gaussianBlur(
                 analysis.silhouetteMask,
                 width: workingWidth,
                 height: workingHeight,
-                sigma: 1.25 * unit
+                sigma: 4.0 * unit
             )
             var inside = [UInt8](repeating: 0, count: pixelCount)
-            for index in 0..<pixelCount where softMask[index] > 0.42 {
+            for index in 0..<pixelCount where softMask[index] > 0.50 {
                 inside[index] = 1
             }
             let boundary = silhouetteBoundary(from: inside, width: workingWidth, height: workingHeight)
@@ -309,9 +354,27 @@ public enum LineArtist {
                     )
                 }
 
+                // Suppress Canny edges inside detected faces/snouts so lens
+                // frames, eye shadows or fur texture cannot be picked as
+                // defining interior strokes.
+                var faceRegionMask = [UInt8](repeating: 0, count: pixelCount)
+                for region in analysis.featureRegions {
+                    let x0 = max(0, Int(floor(region.minX - unit)))
+                    let x1 = min(workingWidth - 1, Int(ceil(region.maxX + unit)))
+                    let y0 = max(0, Int(floor(region.minY - unit)))
+                    let y1 = min(workingHeight - 1, Int(ceil(region.maxY + unit)))
+                    guard x0 <= x1, y0 <= y1 else { continue }
+                    for y in y0...y1 {
+                        let row = y * workingWidth
+                        for x in x0...x1 {
+                            faceRegionMask[row + x] = 1
+                        }
+                    }
+                }
+
                 var combined = boundary
                 for index in 0..<pixelCount where skeleton.mask[index] != 0 {
-                    guard analysis.mask[index] > 0.5, interiorCore[index] != 0 else { continue }
+                    guard analysis.mask[index] > 0.5, interiorCore[index] != 0, faceRegionMask[index] == 0 else { continue }
                     // Leave a one-pixel clearance around semantic feature strokes.
                     let x = index % workingWidth
                     let y = index / workingWidth
@@ -376,6 +439,7 @@ public enum LineArtist {
             workingHeight: Double(workingHeight),
             sourceWidth: sourceWidth,
             sourceHeight: sourceHeight,
+            crop: outputCrop,
             bridgeCount: traced.bridgeCount,
             baseEdgeCount: traced.baseEdgeCount,
             trailEdgeCount: traced.trailEdgeCount,
@@ -386,6 +450,158 @@ public enum LineArtist {
             settingsUsed: clamped,
             emptyReason: .none,
             focusKind: focusKind
+        )
+    }
+
+    // MARK: - Subject framing
+
+    private struct FramedSubjects {
+        let width: Int
+        let height: Int
+        let analysis: SubjectAnalysis
+        let image: CGImage
+        let crop: ArtworkCrop
+    }
+
+    /// Frames the finished piece around the isolated subjects. The source is
+    /// cropped to their bounding box (with a little breathing room), analysis
+    /// masks are resampled onto the new working canvas and semantic strokes
+    /// are moved with them. Returns nil when the subject already fills the
+    /// photograph, in which case the full frame is kept.
+    private static func prepareSubjectCrop(
+        analysis: SubjectAnalysis,
+        image: CGImage,
+        fullWidth: Int,
+        fullHeight: Int
+    ) -> FramedSubjects? {
+        let sourceWidth = image.width
+        let sourceHeight = image.height
+        guard sourceWidth > 16, sourceHeight > 16, fullWidth > 16, fullHeight > 16 else { return nil }
+        guard analysis.silhouetteMask.count == fullWidth * fullHeight else { return nil }
+
+        // Bounding box of the isolated subject in full working pixels.
+        var minX = fullWidth, minY = fullHeight, maxX = -1, maxY = -1
+        for y in 0..<fullHeight {
+            let row = y * fullWidth
+            for x in 0..<fullWidth where analysis.silhouetteMask[row + x] > 0.35 {
+                if x < minX { minX = x }
+                if x > maxX { maxX = x }
+                if y < minY { minY = y }
+                if y > maxY { maxY = y }
+            }
+        }
+        guard maxX >= minX, maxY >= minY else { return nil }
+
+        // Convert to a source-pixel rectangle covering the same subject.
+        var srcX0 = max(0, Int(floor(Double(minX) * Double(sourceWidth) / Double(fullWidth))))
+        var srcY0 = max(0, Int(floor(Double(minY) * Double(sourceHeight) / Double(fullHeight))))
+        var srcX1 = min(sourceWidth, Int(ceil(Double(maxX + 1) * Double(sourceWidth) / Double(fullWidth))))
+        var srcY1 = min(sourceHeight, Int(ceil(Double(maxY + 1) * Double(sourceHeight) / Double(fullHeight))))
+        guard srcX1 > srcX0, srcY1 > srcY0 else { return nil }
+
+        let subjectWidth = srcX1 - srcX0
+        let subjectHeight = srcY1 - srcY0
+        // Keep the complete blurred silhouette (and a little air) inside the
+        // frame. Padding is proportional to the subject, clamped to the photo.
+        let pad = max(6, Int((Double(max(subjectWidth, subjectHeight)) * 0.035).rounded()))
+        srcX0 = max(0, srcX0 - pad)
+        srcY0 = max(0, srcY0 - pad)
+        srcX1 = min(sourceWidth, srcX1 + pad)
+        srcY1 = min(sourceHeight, srcY1 + pad)
+        let cropSourceWidth = srcX1 - srcX0
+        let cropSourceHeight = srcY1 - srcY0
+        guard cropSourceWidth >= 24, cropSourceHeight >= 24 else { return nil }
+
+        // If the subject already fills the photo, keep the original frame.
+        if cropSourceWidth >= Int(Double(sourceWidth) * 0.98),
+           cropSourceHeight >= Int(Double(sourceHeight) * 0.98) {
+            return nil
+        }
+
+        let cropRect = CGRect(x: srcX0, y: srcY0, width: cropSourceWidth, height: cropSourceHeight)
+        guard let croppedImage = image.cropping(to: cropRect) else { return nil }
+
+        // Crop footprint in full working coordinates.
+        let workingPerSourceX = Double(fullWidth) / Double(sourceWidth)
+        let workingPerSourceY = Double(fullHeight) / Double(sourceHeight)
+        let cropX0 = Double(srcX0) * workingPerSourceX
+        let cropY0 = Double(srcY0) * workingPerSourceY
+        let cropWidth = Double(cropSourceWidth) * workingPerSourceX
+        let cropHeight = Double(cropSourceHeight) * workingPerSourceY
+
+        // Upscale the cropped subject to the usual working resolution so the
+        // trace keeps the same detail regardless of how much background was
+        // removed.
+        let targetLongSide = max(64.0, LineArtSettings.workingLongSide)
+        let scale = targetLongSide / max(cropWidth, cropHeight)
+        let newWidth = max(24, Int((cropWidth * scale).rounded()))
+        let newHeight = max(24, Int((cropHeight * scale).rounded()))
+
+        func resampleMask(_ mask: [Float]) -> [Float] {
+            var output = [Float](repeating: 0, count: newWidth * newHeight)
+            let stepX = cropWidth / Double(newWidth)
+            let stepY = cropHeight / Double(newHeight)
+            for y in 0..<newHeight {
+                let fullY = min(max(cropY0 + (Double(y) + 0.5) * stepY - 0.5, 0), Double(fullHeight - 1))
+                let y0 = Int(floor(fullY))
+                let y1 = min(y0 + 1, fullHeight - 1)
+                let fy = Float(fullY - Double(y0))
+                for x in 0..<newWidth {
+                    let fullX = min(max(cropX0 + (Double(x) + 0.5) * stepX - 0.5, 0), Double(fullWidth - 1))
+                    let x0 = Int(floor(fullX))
+                    let x1 = min(x0 + 1, fullWidth - 1)
+                    let fx = Float(fullX - Double(x0))
+                    let top = mask[y0 * fullWidth + x0] * (1 - fx) + mask[y0 * fullWidth + x1] * fx
+                    let bottom = mask[y1 * fullWidth + x0] * (1 - fx) + mask[y1 * fullWidth + x1] * fx
+                    output[y * newWidth + x] = top * (1 - fy) + bottom * fy
+                }
+            }
+            return output
+        }
+
+        func mapPoint(_ point: Vec2) -> Vec2 {
+            Vec2(
+                x: (point.x - cropX0 + 0.5) * Double(newWidth) / cropWidth - 0.5,
+                y: (point.y - cropY0 + 0.5) * Double(newHeight) / cropHeight - 0.5
+            )
+        }
+
+        let mappedStrokes = analysis.featureStrokes.map { stroke in
+            FeatureStroke(points: stroke.points.map(mapPoint), closed: stroke.closed)
+        }
+        let mappedRegions = analysis.featureRegions.map { region -> FeatureRegion in
+            let a = mapPoint(Vec2(x: region.minX, y: region.minY))
+            let b = mapPoint(Vec2(x: region.maxX, y: region.maxY))
+            return FeatureRegion(
+                minX: min(a.x, b.x),
+                minY: min(a.y, b.y),
+                maxX: max(a.x, b.x),
+                maxY: max(a.y, b.y)
+            )
+        }
+        let framedAnalysis = SubjectAnalysis(
+            width: newWidth,
+            height: newHeight,
+            mask: resampleMask(analysis.mask),
+            silhouetteMask: resampleMask(analysis.silhouetteMask),
+            featureStrokes: mappedStrokes,
+            featureRegions: mappedRegions,
+            hasPerson: analysis.hasPerson,
+            hasAnimal: analysis.hasAnimal,
+            failed: false
+        )
+        let crop = ArtworkCrop(
+            x: Double(srcX0) / Double(sourceWidth),
+            y: Double(srcY0) / Double(sourceHeight),
+            width: Double(cropSourceWidth) / Double(sourceWidth),
+            height: Double(cropSourceHeight) / Double(sourceHeight)
+        )
+        return FramedSubjects(
+            width: newWidth,
+            height: newHeight,
+            analysis: framedAnalysis,
+            image: croppedImage,
+            crop: crop
         )
     }
 

@@ -3,6 +3,35 @@
 Todas as versões publicadas têm uma tag `vX.Y.Z` e uma release no GitHub com a app
 universal (Apple Silicon + Intel) pronta a transferir.
 
+## [1.4.0] — 2026-12-30
+
+### Alterado — retratos essenciais legíveis com traço grosso
+
+- **Enquadramento automático no sujeito.** Com o foco em pessoas e animais
+  ligado, a peça passa a ser recortada à volta do sujeito (com uma pequena
+  margem) em vez de manter o fundo vazio da fotografia. O desenho preenche a
+  largura pedida, os rostos ficam maiores e o traço de 1,4 mm deixa de tapar os
+  pormenores. O botão **Original** mostra a mesma região enquadrada e a
+  exportação SVG usa o novo formato (a peça fica mais alta ou mais larga conforme
+  o sujeito).
+- **Rosto humano redesenhado para linha espessa.** As regiões do Vision são
+  maioritariamente anéis finos que, a 1,4 mm, colapsavam em borrões (olhos como
+  óculos escuros, lábios em bolha, nariz em laço). Agora usam-se apenas arcos
+  abertos e bem separados:
+  - sobrancelhas: só o arco superior;
+  - olhos: pálpebra superior em arco (sem elipse fechada);
+  - nariz: uma linha contínua do dorso à base, sem fechar o anel;
+  - boca: só o arco do lábio inferior (sorriso ou linha neutra);
+  - contorno do rosto: mantém-se.
+- **Arestas internas dentro dos rostos suprimidas.** As lentes de óculos
+  escuros, sombras dos olhos ou textura do focinho deixam de poder ser escolhidas
+  como “traços internos” (antes, num retrato com óculos de sol, aparecia uma
+  oval gigante no lugar do olho).
+- **Silhueta mais calma.** Blur da máscara reforçado (sigma 4 px no referencial
+  de 640 px) para curvas redondas e sem dentes de serra; a suavização e a
+  simplificação dos traços também aumentaram ligeiramente.
+- O foco continua a ser unido por curvas tangentes e por um único traço de Euler.
+
 ## [1.3.1] — 2026-12-30
 
 ### Corrigido

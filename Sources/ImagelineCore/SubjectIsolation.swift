@@ -31,6 +31,16 @@ public struct FeatureStroke: Sendable {
     }
 }
 
+/// A rectangle in working pixels where semantic face marks are drawn. Canny
+/// interior strokes are suppressed there so lens edges, eye shadows or fur
+/// texture never compete with the clean semantic face.
+struct FeatureRegion: Sendable {
+    let minX: Double
+    let minY: Double
+    let maxX: Double
+    let maxY: Double
+}
+
 /// Result of the subject-isolation pass. `mask` has one float per working
 /// pixel (row-major, top-left origin): 1 inside the allowed people/animal
 /// region (already expanded slightly to keep fur, hair and outline edges) and
@@ -45,6 +55,8 @@ public struct SubjectAnalysis: Sendable {
     let silhouetteMask: [Float]
     /// Semantic defining strokes (face contour, brows, eyes, nose, lips).
     let featureStrokes: [FeatureStroke]
+    /// Face/snout regions whose interior edges must stay free of Canny marks.
+    let featureRegions: [FeatureRegion]
     public let hasPerson: Bool
     public let hasAnimal: Bool
     public let failed: Bool
@@ -55,6 +67,7 @@ public struct SubjectAnalysis: Sendable {
         mask: [Float],
         silhouetteMask: [Float]? = nil,
         featureStrokes: [FeatureStroke] = [],
+        featureRegions: [FeatureRegion] = [],
         hasPerson: Bool,
         hasAnimal: Bool,
         failed: Bool
@@ -64,6 +77,7 @@ public struct SubjectAnalysis: Sendable {
         self.mask = mask
         self.silhouetteMask = silhouetteMask ?? mask
         self.featureStrokes = featureStrokes
+        self.featureRegions = featureRegions
         self.hasPerson = hasPerson
         self.hasAnimal = hasAnimal
         self.failed = failed
@@ -336,6 +350,7 @@ enum SubjectDetector {
         // 3b. Human face landmarks: clean, semantic defining strokes for
         //     frontal faces (jaw line, brows, eyes, nose and lips).
         var faceFeatureCandidates: [(stroke: FeatureStroke, center: Vec2)] = []
+        var featureRegions: [FeatureRegion] = []
         if personSignal {
             let faceRequest = VNDetectFaceLandmarksRequest()
             if (try? handler.perform([faceRequest])) != nil {
@@ -358,6 +373,15 @@ enum SubjectDetector {
 
                     let faceCenter = Vec2(x: Double(box.midX) * Double(width), y: (1.0 - Double(box.midY)) * Double(height))
                     let unit = Double(max(width, height)) / 640.0
+                    let regionPad = 2.0 * unit
+                    featureRegions.append(
+                        FeatureRegion(
+                            minX: Double(box.minX) * Double(width) - regionPad,
+                            minY: (1.0 - Double(box.maxY)) * Double(height) - regionPad,
+                            maxX: Double(box.maxX) * Double(width) + regionPad,
+                            maxY: (1.0 - Double(box.minY)) * Double(height) + regionPad
+                        )
+                    )
 
                     func rawWorking(_ region: VNFaceLandmarkRegion2D) -> [Vec2] {
                         region.normalizedPoints.map(workingPoint)
@@ -370,43 +394,48 @@ enum SubjectDetector {
                         faceFeatureCandidates.append((FeatureStroke(points: points, closed: false), center: faceCenter))
                     }
 
-                    func addClosed(_ region: VNFaceLandmarkRegion2D?, smooth: Int = 1) {
-                        guard let region, region.pointCount >= 3 else { return }
+                    /// Adds an open stroke through selected landmark indices.
+                    /// Vision returns some regions as thin closed loops (brows,
+                    /// eyes, lips, nose ring). Drawn at print-line thickness those
+                    /// loops collapse into solid blobs, so use the single outer
+                    /// edge that still reads as the feature.
+                    func addArc(_ region: VNFaceLandmarkRegion2D?, indices: [Int], smooth: Int = 1) {
+                        guard let region else { return }
                         let rawPoints = rawWorking(region)
-                        let points = CurveFitting.smoothPolyline(rawPoints, iterations: smooth, closed: true)
-                        faceFeatureCandidates.append((FeatureStroke(points: points, closed: true), center: faceCenter))
-                    }
-
-                    // Eyes are drawn as clean almond ellipses fitted to the
-                    // landmark spread: more legible than tracing six noisy
-                    // landmark points.
-                    func addEye(_ region: VNFaceLandmarkRegion2D?) {
-                        guard let region, region.pointCount >= 3 else { return }
-                        let points = rawWorking(region)
-                        let xs = points.map { $0.x }, ys = points.map { $0.y }
-                        guard let minX = xs.min(), let maxX = xs.max(), let minY = ys.min(), let maxY = ys.max() else { return }
-                        let center = Vec2(x: (minX + maxX) / 2.0, y: (minY + maxY) / 2.0)
-                        let rx = max((maxX - minX) / 2.0 * 1.22, 3.4 * unit)
-                        let ry = max((maxY - minY) / 2.0 * 1.45, 2.4 * unit)
-                        var ring: [Vec2] = []
-                        for sample in 0..<10 {
-                            let angle = Double(sample) / 10.0 * 2.0 * Double.pi
-                            ring.append(Vec2(x: center.x + cos(angle) * rx, y: center.y + sin(angle) * ry))
+                        let selected = indices.compactMap { index in
+                            index >= 0 && index < rawPoints.count ? rawPoints[index] : nil
                         }
-                        faceFeatureCandidates.append((FeatureStroke(points: ring, closed: true), center: faceCenter))
+                        guard selected.count >= 2 else { return }
+                        let points = CurveFitting.smoothPolyline(selected, iterations: smooth, closed: false)
+                        faceFeatureCandidates.append((FeatureStroke(points: points, closed: false), center: faceCenter))
                     }
 
+                    // Face outline: cheek, jaw and chin (open).
                     addOpen(landmarks.faceContour, smooth: 1)
-                    addOpen(landmarks.leftEyebrow, smooth: 1)
-                    addOpen(landmarks.rightEyebrow, smooth: 1)
+
+                    // Eyebrows: only the clean upper arch. The region's last
+                    // three points retrace the lower edge and would fuse with
+                    // the eye arc at print thickness.
+                    addArc(landmarks.leftEyebrow, indices: [0, 1, 2], smooth: 1)
+                    addArc(landmarks.rightEyebrow, indices: [0, 1, 2], smooth: 1)
+
                     if !wearsOpaqueGlasses {
-                        addEye(landmarks.leftEye)
-                        addEye(landmarks.rightEye)
+                        // Eyes: a single upper-eyelid arc instead of a closed
+                        // almond, which becomes a black lens when printed with
+                        // a thick line.
+                        addArc(landmarks.leftEye, indices: [0, 1, 2, 3], smooth: 1)
+                        addArc(landmarks.rightEye, indices: [0, 1, 2, 3], smooth: 1)
                     }
-                    // Nose landmarks form a loop around the bridge and base;
-                    // keeping them open yields a natural U-shaped nose line.
-                    addOpen(landmarks.nose, smooth: 1)
-                    addClosed(landmarks.outerLips, smooth: 1)
+
+                    // Nose: one continuous line down the bridge, around the
+                    // nostril and across the base. Skip the first point (between
+                    // the eyes) and the last (back up the other side) so it
+                    // stays an open, light stroke.
+                    addArc(landmarks.nose, indices: [1, 2, 3, 4, 5, 6], smooth: 1)
+
+                    // Mouth: the lower lip arc from corner to corner. A closed
+                    // lip outline would fill in at print thickness.
+                    addArc(landmarks.outerLips, indices: [7, 8, 9, 10, 11, 12, 13], smooth: 1)
                 }
             }
         }
@@ -459,6 +488,29 @@ enum SubjectDetector {
                     let eyeRadius = min(max(scale * 0.075, 7.5 * unit), 12.5 * unit)
                     let noseRadius = min(max(scale * 0.070, 7.5 * unit), 12.5 * unit)
                     let noseCenter = workingPoint(nose)
+
+                    // Suppress Canny texture inside the snout/eye area so only
+                    // the semantic animal marks define the face.
+                    var animalRegionPoints: [Vec2] = [noseCenter]
+                    for eye in [leftEye, rightEye].compactMap({ $0 }) {
+                        animalRegionPoints.append(workingPoint(eye))
+                    }
+                    for side in ["left", "right"] {
+                        for part in ["ear_bottom", "ear_middle", "ear_top"] {
+                            if let point = joint("animal_joint_\(side)_\(part)", minimumConfidence: 0.35) {
+                                animalRegionPoints.append(workingPoint(point))
+                            }
+                        }
+                    }
+                    if let minX = animalRegionPoints.map({ $0.x }).min(),
+                       let maxX = animalRegionPoints.map({ $0.x }).max(),
+                       let minY = animalRegionPoints.map({ $0.y }).min(),
+                       let maxY = animalRegionPoints.map({ $0.y }).max() {
+                        let pad = noseRadius * 1.8
+                        featureRegions.append(
+                            FeatureRegion(minX: minX - pad, minY: minY - pad, maxX: maxX + pad, maxY: maxY + pad)
+                        )
+                    }
 
                     for eye in [leftEye, rightEye].compactMap({ $0 }) {
                         let center = workingPoint(eye)
@@ -625,6 +677,14 @@ enum SubjectDetector {
                 featureStrokes.append(candidate.stroke)
             }
         }
+        var keptRegions: [FeatureRegion] = []
+        for region in featureRegions {
+            let cx = Int(((region.minX + region.maxX) / 2.0).rounded())
+            let cy = Int(((region.minY + region.maxY) / 2.0).rounded())
+            if cx >= 0, cy >= 0, cx < width, cy < height, combined[cy * width + cx] > 0.35 {
+                keptRegions.append(region)
+            }
+        }
 
         return SubjectAnalysis(
             width: width,
@@ -632,6 +692,7 @@ enum SubjectDetector {
             mask: expanded,
             silhouetteMask: combined,
             featureStrokes: featureStrokes,
+            featureRegions: keptRegions,
             hasPerson: personSignal,
             hasAnimal: animalSignal,
             failed: false

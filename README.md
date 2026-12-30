@@ -10,21 +10,22 @@ App nativa para macOS que transforma uma fotografia num desenho de **contornos
 essenciais** — silhueta, rosto e poucos traços que definem a pessoa ou o animal —
 e exporta o resultado em SVG pronto a imprimir em 3D.
 
-- **Só pessoas e animais:** o fundo é ignorado (Vision, 100% local).
-- **Só contornos principais:** silhueta limpa + rosto + até 3 grandes traços
-  internos por omissão. Sem textura, sem ramos estranhos, sem pontes retas.
+- **Só pessoas e animais:** o fundo é ignorado e a peça é enquadrada no sujeito
+  (Vision, 100% local), sem margens vazias.
+- **Só contornos principais:** silhueta limpa + rosto legível + até 3 grandes
+  traços internos por omissão. Sem textura, sem ramos estranhos, sem pontes retas.
 - **Um único traço contínuo:** todas as linhas pertencem ao mesmo caminho, pronto
   a extrudar.
 
 ![Ecrã inicial do Imageline](docs/screenshot-inicio.png)
 
-![Retrato essencial: silhueta, cabelo, rosto e poucos traços internos](docs/screenshot-essencial-pessoa.png)
+![Retrato essencial: rosto, cabelo e poucos traços internos](docs/screenshot-essencial-pessoa.png)
 
 ![Animal essencial: silhueta, olhos, nariz, boca e orelhas](docs/screenshot-essencial-animal.png)
 
 ![Pessoa e animal focados em conjunto; fundo ignorado](docs/screenshot-essencial-conjunto.png)
 
-*(As três últimas imagens são saídas reais do motor na versão 1.3.0, com os
+*(As três últimas imagens são saídas reais do motor na versão 1.4.0, com os
 valores por omissão.)*
 
 ---
@@ -67,8 +68,9 @@ Histórico completo em [CHANGELOG.md](CHANGELOG.md).
 1. **Importe uma fotografia** — botão **Escolher fotografia**, menu
    **Ficheiro → Importar fotografia…** (⌘O), ou arraste um ficheiro para a janela.
 2. **Ajuste no painel esquerdo:**
-   - **Apenas pessoas e animais** (ligado por omissão) — ignora o fundo e desenha
-     só pessoas e animais. Desligue para desenhar a fotografia inteira.
+   - **Apenas pessoas e animais** (ligado por omissão) — ignora o fundo, enquadra
+     a peça no sujeito e desenha só pessoas e animais. Desligue para desenhar a
+     fotografia inteira, com o enquadramento original.
    - **Detalhe** — quantos grandes traços internos são acrescentados:
      **0%** = só silhueta + rosto; **40%** (por omissão) = +3; **100%** = +8.
    - **Suavidade** — curvas mais limpas e redondas (55% por omissão).
@@ -83,26 +85,35 @@ Histórico completo em [CHANGELOG.md](CHANGELOG.md).
 
 ---
 
-## Modo Essencial (v1.3.0)
+## Modo Essencial (v1.4.0)
 
-O desenho deixou de ser uma rede completa de arestas (que enchia a imagem de
-ramos, textura e linhas estranhas). Agora é construído apenas com:
+O desenho não é uma rede de arestas nem uma máscara vazia: é construído apenas
+com o que define a pessoa ou o animal.
 
-1. **Silhueta limpa** — o contorno da máscara de assunto do Vision (pessoa ou
-   animal), suavizado com um blur ligeiro da máscara. Se o sujeito estiver cortado
-   pela borda da fotografia, o contorno fica aberto em vez de desenhar uma linha
-   reta de moldura.
-2. **Rosto humano** — pontos faciais do Vision (`VNDetectFaceLandmarksRequest`):
-   contorno do rosto, sobrancelhas, olhos em amêndoa, nariz em U e lábios. Se a
-   pessoa usar óculos escuros, os olhos não são desenhados por baixo das lentes.
-3. **Rosto do animal** — `VNDetectAnimalBodyPoseRequest`: olhos, nariz, boca e
+1. **Enquadramento no sujeito** — com o foco ligado, a peça é recortada à volta
+   das pessoas/animais detetados (com uma pequena margem). O desenho preenche a
+   largura pedida e os rostos ficam grandes o suficiente para o traço grosso ser
+   legível. O botão **Original** mostra a mesma região enquadrada.
+2. **Silhueta limpa** — o contorno da máscara de assunto do Vision (pessoa ou
+   animal), suavizado com um blur da máscara e simplificado. Se o sujeito estiver
+   cortado pela borda da fotografia, o contorno fica aberto em vez de desenhar
+   uma linha reta de moldura.
+3. **Rosto humano pensado para traço grosso** — pontos faciais do Vision
+   (`VNDetectFaceLandmarksRequest`): contorno do rosto, sobrancelhas em arco, olhos
+   como pálpebra superior, nariz em linha contínua e boca como arco do lábio
+   inferior. Nada de olhos ovais fechados ou lábios em anel, que com uma linha de
+   1,4 mm se transformavam em borrões. Com óculos escuros, os olhos não são
+   desenhados por baixo das lentes.
+4. **Rosto do animal** — `VNDetectAnimalBodyPoseRequest`: olhos, nariz, boca e
    interior das orelhas (cães, gatos, leões, leopardos, etc.). A silhueta define
    o corpo e a cabeça.
-4. **Até 3 grandes traços internos** (por omissão), escolhidos entre os
-   componentes de contorno com maior tamanho e amplitude — roupa, cabelo, objetos
-   segurados, dobras principais. Tudo o resto é descartado. O controlo **Detalhe**
+5. **Até 3 grandes traços internos** (por omissão), escolhidos entre os
+   componentes de contorno com maior tamanho e amplitude — roupa, braço, mão,
+   objetos segurados, dobras principais. Tudo o resto é descartado. As arestas
+   dentro dos rostos detetados são suprimidas para nunca competirem com os traços
+   faciais (por exemplo, lentes de óculos ou sombras). O controlo **Detalhe**
    permite de 0 a 8.
-5. **Ligações naturais** — os poucos componentes são unidos por curvas cúbicas
+6. **Ligações naturais** — os poucos componentes são unidos por curvas cúbicas
    tangentes ao traço, que preferem extremidades livres. O resultado é um único
    percurso (traço de Euler), sem "paus" retos nem linhas soltas.
 

@@ -346,10 +346,14 @@ if let photoPath = ProcessInfo.processInfo.environment["IMAGELINE_TEST_PHOTO"], 
     let cleanup = Double(ProcessInfo.processInfo.environment["IMAGELINE_CLEANUP"] ?? "0.5") ?? 0.5
     let smoothness = Double(ProcessInfo.processInfo.environment["IMAGELINE_SMOOTH"] ?? "0.5") ?? 0.5
     let focus = (ProcessInfo.processInfo.environment["IMAGELINE_FOCUS"] ?? "1") != "0"
+    let widthMM = Double(ProcessInfo.processInfo.environment["IMAGELINE_WIDTH"] ?? "150") ?? 150
+    let lineWidthMM = Double(ProcessInfo.processInfo.environment["IMAGELINE_LINE"] ?? "1.4") ?? 1.4
     let settings = LineArtSettings(
         detail: detail,
         smoothness: smoothness,
         cleanup: cleanup,
+        lineWidthMM: lineWidthMM,
+        widthMM: widthMM,
         focusOnSubjects: focus
     )
 

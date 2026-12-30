@@ -341,9 +341,26 @@ final class PaperSheetView: FlippedView {
         )
         guard interior.width > 2, interior.height > 2 else { return }
 
+        let drawnImage: CGImage
+        if let artwork = model.artwork, !artwork.isEmpty {
+            // Match the piece framing used for the line drawing so toggling
+            // between Original and Linhas compares the same region.
+            let iw = Double(photo.image.width)
+            let ih = Double(photo.image.height)
+            let crop = artwork.crop
+            let rect = CGRect(
+                x: (crop.x * iw).rounded(.down),
+                y: (crop.y * ih).rounded(.down),
+                width: max(1, (crop.width * iw).rounded()),
+                height: max(1, (crop.height * ih).rounded())
+            ).intersection(CGRect(x: 0, y: 0, width: photo.image.width, height: photo.image.height))
+            drawnImage = photo.image.cropping(to: rect) ?? photo.image
+        } else {
+            drawnImage = photo.image
+        }
         let nsImage = NSImage(
-            cgImage: photo.image,
-            size: NSSize(width: photo.image.width, height: photo.image.height)
+            cgImage: drawnImage,
+            size: NSSize(width: drawnImage.width, height: drawnImage.height)
         )
         NSGraphicsContext.saveGraphicsState()
         NSBezierPath(roundedRect: interior, xRadius: 2, yRadius: 2).addClip()
