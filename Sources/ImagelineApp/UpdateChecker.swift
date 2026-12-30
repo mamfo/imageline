@@ -16,6 +16,9 @@ struct ReleaseInfo {
     let tag: String
     let htmlURL: URL
     let downloadURL: URL?
+    /// Optional SHA-256 digest published by the GitHub Releases API, in the
+    /// form `sha256:<hex>`.
+    let digest: String?
     let notes: String
 }
 
@@ -133,12 +136,14 @@ enum UpdateChecker {
             (asset["name"] as? String ?? "").lowercased().contains("macos")
         }) ?? zipAssets.first
         let downloadURL = (preferred?["browser_download_url"] as? String).flatMap(URL.init(string:))
+        let digest = preferred?["digest"] as? String
 
         return ReleaseInfo(
             version: version,
             tag: tag,
             htmlURL: htmlURL,
             downloadURL: downloadURL,
+            digest: digest,
             notes: json["body"] as? String ?? ""
         )
     }

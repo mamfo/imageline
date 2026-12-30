@@ -56,11 +56,27 @@ open dist/Imageline.app
 
 ## Atualizações
 
-- Menu **Imageline → Procurar atualizações…**: consulta a última Release pública
-  deste repositório e compara-a com a versão instalada.
-- Se houver versão nova: **Transferir** (abre o ZIP), **Ver no GitHub** ou adiar.
+- **Automáticas (ligadas por omissão):** ao abrir a app e a cada 6 horas é feita
+  uma verificação silenciosa à última Release pública. Se houver versão nova, o
+  ZIP é transferido, verificado (SHA-256 publicado pelo GitHub + assinatura) e
+  instalado por cima da app, sem pedir autorização. Se ainda não tiver uma
+  fotografia aberta, a app reabre já na versão nova; se estiver a trabalhar, a
+  versão nova fica instalada e é usada na próxima abertura, sem interromper a
+  sessão.
+- Menu **Imageline → Atualizações automáticas**: liga/desliga as verificações
+  automáticas. Desligado, só atualiza quando pedir manualmente.
+- Menu **Imageline → Procurar atualizações…**: verificação manual. Se houver
+  versão nova, **Atualizar agora** transfere e instala sem passar pelo browser;
+  também pode abrir a página no GitHub ou adiar.
 - A versão instalada aparece no topo do painel esquerdo.
-- Para atualizar, descomprima o novo ZIP e substitua a app na pasta Aplicações.
+- A pasta onde a app está instalada tem de permitir escrita (por exemplo,
+  **Aplicações** para um administrador). Se não permitir, a atualização
+  automática falha em silêncio e a verificação manual sugere transferir o ZIP do
+  GitHub.
+- O aviso do macOS na **primeira** abertura de uma app ad-hoc (clique com o
+  botão direito → **Abrir**) continua a ser necessário por não estar notarizada;
+  depois de instalada, as atualizações automáticas substituem a app por uma
+  cópia sem quarentena e não voltam a pedir essa autorização.
 
 Histórico completo em [CHANGELOG.md](CHANGELOG.md).
 
@@ -296,7 +312,11 @@ Sources/
     EngravingArtist.swift   Gravura: manchas, cortes brancos, raios, vetorização
     SVGExporter.swift       SVG em traço e contorno preenchido
     ImageLoader.swift       Leitura via ImageIO com orientação EXIF
-  ImagelineApp/             Interface AppKit (painel, pré-visualização, atualizações)
+  ImagelineApp/
+    AppDelegate.swift       Janela, menu, atualizações automáticas/manuais
+    UpdateChecker.swift     Consulta à Release pública + comparação de versões
+    UpdateInstaller.swift   Descarrega, verifica (SHA-256/assinatura) e instala
+    ...                     Interface AppKit (painel, pré-visualização)
 Tests/ImagelineChecks/      Verificador sem dependências
 scripts/                    build_app.sh, release.sh, make_icon.py
 .github/workflows/          release.yml
@@ -305,5 +325,6 @@ docs/                       Capturas e exemplos de saída
 
 ### Privacidade
 
-As fotografias e o Vision são processados localmente. A única ligação à rede é a
-consulta pública do GitHub quando escolhe **Procurar atualizações…**.
+As fotografias e o Vision são processados localmente. As únicas ligações à rede
+são a consulta à API pública do GitHub e a transferência do ZIP quando há uma
+atualização (automática ou manual).

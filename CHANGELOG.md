@@ -3,6 +3,33 @@
 Todas as versões publicadas têm uma tag `vX.Y.Z` e uma release no GitHub com a app
 universal (Apple Silicon + Intel) pronta a transferir.
 
+## [1.6.0] — 2026-12-30
+
+### Novo — atualizações automáticas
+
+- **Verificação automática silenciosa** ao abrir a app e a cada 6 horas. Se
+  houver versão nova no GitHub, o ZIP é transferido, verificado e instalado por
+  cima da app, **sem pedir autorização**.
+- **Sem interrupções:** se a app estiver sem fotografia aberta, reabre já na
+  versão nova; se estiver a trabalhar numa fotografia, a versão nova fica
+  instalada no disco e é usada na próxima abertura.
+- **Verificação do ficheiro:** compara o SHA-256 publicado pela API de Releases
+  do GitHub com o ZIP transferido, confirma que a app extraída tem o mesmo
+  identificador e a versão da Release, e valida a assinatura com `codesign`
+  antes de substituir a aplicação. A troca é feita por renomeação atómica na
+  mesma pasta, com reversão automática em caso de erro.
+- **Substituição sem browser:** no menu **Imageline → Procurar atualizações…**,
+  o botão **Atualizar agora** transfere, instala e reabre a app; deixou de abrir
+  o ZIP no browser.
+- **Menu Imageline → Atualizações automáticas** (ligado por omissão) permite
+  desligar as verificações automáticas; nesse caso só atualiza quando pedir
+  manualmente.
+- A pasta da app tem de permitir escrita; se não permitir, a atualização
+  automática falha em silêncio e a verificação manual sugere transferir o ZIP.
+- O aviso de quarentena do macOS na primeira abertura de uma app ad-hoc mantém-se
+  (não há notarização Apple); as atualizações seguintes já não passam pelo
+  browser nem pelo aviso.
+
 ## [1.5.0] — 2026-12-30
 
 ### Novo — estilo Gravura (preto e branco)

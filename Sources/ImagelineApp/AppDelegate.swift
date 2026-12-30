@@ -5,6 +5,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var windowController: MainWindowController?
     private var pendingURL: URL?
     private var isCheckingForUpdates = false
+    private var isInstallingUpdate = false
+    private var automaticUpdateTimer: Timer?
+
+    private let automaticUpdatesKey = "automaticUpdatesEnabled"
+    private let lastAutomaticCheckKey = "lastAutomaticUpdateCheck"
+    private let automaticCheckInterval: TimeInterval = 6 * 60 * 60
+
+    private var automaticUpdatesEnabled: Bool {
+        if UserDefaults.standard.object(forKey: automaticUpdatesKey) == nil { return true }
+        return UserDefaults.standard.bool(forKey: automaticUpdatesKey)
+    }
 
     // MARK: Lifecycle
 
@@ -19,6 +30,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             self.pendingURL = nil
             model.importPhoto(from: pendingURL)
         }
+        startAutomaticUpdates()
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        automaticUpdateTimer?.invalidate()
+        automaticUpdateTimer = nil
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -56,6 +73,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         appMenu.addItem(withTitle: "Acerca do Imageline", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         let updateItem = appMenu.addItem(withTitle: "Procurar atualizações…", action: #selector(checkForUpdatesAction(_:)), keyEquivalent: "")
         updateItem.target = self
+        let automaticUpdatesItem = appMenu.addItem(withTitle: "Atualizações automáticas", action: #selector(toggleAutomaticUpdatesAction(_:)), keyEquivalent: "")
+        automaticUpdatesItem.target = self
+        automaticUpdatesItem.toolTip = "Quando ligado, as versões novas são transferidas e instaladas sem pedir confirmação."
         appMenu.addItem(.separator())
         let hideItem = appMenu.addItem(withTitle: "Ocultar Imageline", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         hideItem.keyEquivalentModifierMask = [.command]
@@ -150,13 +170,125 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     // MARK: Updates
 
+    private func startAutomaticUpdates() {
+        automaticUpdateTimer?.invalidate()
+        let timer = Timer(timeInterval: automaticCheckInterval, repeats: true) { [weak self] _ in
+            self?.performAutomaticUpdateCheckIfNeeded()
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        automaticUpdateTimer = timer
+        performAutomaticUpdateCheckIfNeeded()
+    }
+
+    @objc private func toggleAutomaticUpdatesAction(_ sender: Any?) {
+        let newValue = !automaticUpdatesEnabled
+        UserDefaults.standard.set(newValue, forKey: automaticUpdatesKey)
+        if newValue {
+            UserDefaults.standard.removeObject(forKey: lastAutomaticCheckKey)
+            performAutomaticUpdateCheckIfNeeded()
+        }
+    }
+
+    /// Silent background check used at launch and every few hours. Never shows
+    /// alerts: it either does nothing or installs a newer release on its own.
+    private func performAutomaticUpdateCheckIfNeeded() {
+        guard automaticUpdatesEnabled, !isCheckingForUpdates, !isInstallingUpdate else { return }
+        if let last = UserDefaults.standard.object(forKey: lastAutomaticCheckKey) as? Date,
+           Date().timeIntervalSince(last) < automaticCheckInterval {
+            return
+        }
+        isCheckingForUpdates = true
+        UpdateChecker.check { [weak self] result in
+            guard let self else { return }
+            self.isCheckingForUpdates = false
+            switch result {
+            case .success(let release):
+                if UpdateChecker.isNewer(release.version, than: AppVersion.current) {
+                    self.installUpdateSilently(release)
+                } else {
+                    UserDefaults.standard.set(Date(), forKey: self.lastAutomaticCheckKey)
+                }
+            case .failure:
+                // Stay quiet; the next launch/interval tries again.
+                break
+            }
+        }
+    }
+
+    private func installUpdateSilently(_ release: ReleaseInfo) {
+        guard !isInstallingUpdate else { return }
+        isInstallingUpdate = true
+        UpdateInstaller.downloadAndInstall(release: release) { [weak self] result in
+            guard let self else { return }
+            self.isInstallingUpdate = false
+            switch result {
+            case .success(let appURL):
+                UserDefaults.standard.set(Date(), forKey: self.lastAutomaticCheckKey)
+                // If the user already has a photo open, do not interrupt the
+                // session: the new version is already on disk and will be used
+                // the next time the app starts.
+                if self.canRelaunchWithoutInterruptingWork() {
+                    self.relaunch(at: appURL)
+                }
+            case .failure:
+                // Silent failure: retry on the next launch.
+                break
+            }
+        }
+    }
+
+    private func canRelaunchWithoutInterruptingWork() -> Bool {
+        !model.hasPhoto && !model.isGenerating && NSApp.modalWindow == nil
+    }
+
+    private func relaunch(at appURL: URL) {
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.createsNewApplicationInstance = true
+        NSWorkspace.shared.openApplication(at: appURL, configuration: configuration) { [weak self] _, error in
+            guard error == nil else {
+                self?.isInstallingUpdate = false
+                return
+            }
+            DispatchQueue.main.async {
+                NSApp.terminate(nil)
+            }
+        }
+    }
+
     @objc private func checkForUpdatesAction(_ sender: Any?) {
-        guard !isCheckingForUpdates else { return }
+        guard !isCheckingForUpdates, !isInstallingUpdate else { return }
         isCheckingForUpdates = true
         UpdateChecker.check { [weak self] result in
             guard let self else { return }
             self.isCheckingForUpdates = false
             self.presentUpdateResult(result)
+        }
+    }
+
+    private func installUpdateManually(_ release: ReleaseInfo) {
+        guard !isInstallingUpdate else { return }
+        isInstallingUpdate = true
+        UpdateInstaller.downloadAndInstall(release: release) { [weak self] result in
+            guard let self else { return }
+            self.isInstallingUpdate = false
+            UserDefaults.standard.set(Date(), forKey: self.lastAutomaticCheckKey)
+            switch result {
+            case .success(let appURL):
+                self.relaunch(at: appURL)
+            case .failure(let error):
+                let alert = NSAlert()
+                alert.alertStyle = .warning
+                alert.messageText = "Não foi possível instalar a atualização"
+                alert.informativeText = (error as? LocalizedError)?.errorDescription
+                    ?? "Tente novamente ou transfira a versão nova do GitHub."
+                alert.addButton(withTitle: "Abrir no GitHub")
+                alert.addButton(withTitle: "Fechar")
+                self.present(alert: alert) { response in
+                    if response == .alertFirstButtonReturn {
+                        NSWorkspace.shared.open(release.htmlURL)
+                    }
+                }
+            }
         }
     }
 
@@ -172,15 +304,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 alert.informativeText = """
                 Está a usar a versão \(AppVersion.current). A versão \(release.version) já está disponível no GitHub.
 
-                Transfira o ficheiro ZIP, descomprima-o e substitua a app na pasta Aplicações. Os seus ajustes mantêm-se.
+                Ao escolher “Atualizar agora”, a atualização é transferida, instalada e a app reabre já na versão nova. Os seus ajustes mantêm-se.
                 """
-                alert.addButton(withTitle: "Transferir")
+                alert.addButton(withTitle: "Atualizar agora")
                 alert.addButton(withTitle: "Ver no GitHub")
                 alert.addButton(withTitle: "Agora não")
-                present(alert: alert) { response in
+                present(alert: alert) { [weak self] response in
                     switch response {
                     case .alertFirstButtonReturn:
-                        NSWorkspace.shared.open(release.downloadURL ?? release.htmlURL)
+                        self?.installUpdateManually(release)
                     case .alertSecondButtonReturn:
                         NSWorkspace.shared.open(release.htmlURL)
                     default:
@@ -227,7 +359,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         switch menuItem.action {
         case #selector(checkForUpdatesAction(_:)):
-            return !isCheckingForUpdates
+            return !isCheckingForUpdates && !isInstallingUpdate
+        case #selector(toggleAutomaticUpdatesAction(_:)):
+            menuItem.state = automaticUpdatesEnabled ? .on : .off
+            return true
         case #selector(export3DAction(_:)), #selector(exportStrokeAction(_:)):
             return model.canExport
         case #selector(showLinesAction(_:)):
