@@ -186,8 +186,7 @@ private final class DropOverlayView: FlippedView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        guard let context = NSGraphicsContext.current?.cgContext else { return }
-        context.saveGState()
+        NSGraphicsContext.saveGraphicsState()
         Palette.paper.withAlphaComponent(0.9).setFill()
         bounds.fill()
 

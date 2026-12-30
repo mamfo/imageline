@@ -3,6 +3,17 @@
 Todas as versões publicadas têm uma tag `vX.Y.Z` e uma release no GitHub com a app
 universal (Apple Silicon + Intel) pronta a transferir.
 
+## [1.3.1] — 2026-12-30
+
+### Corrigido
+
+- **Crash ao arrastar uma fotografia para a janela.** O ecrã de boas-vindas
+  (“Largar para importar”) guardava o estado gráfico pelo `CGContext` mas
+  restaurava-o pela pilha do `NSGraphicsContext`, que estava vazia — o macOS
+  abortava a app com `Attempt to pop an empty graphics context stack` no momento
+  em que a sobreposição era desenhada. Agora usa a mesma pilha para guardar e
+  restaurar, e o arrasto importa a fotografia normalmente.
+
 ## [1.3.0] — 2026-12-30
 
 ### Alterado — modo Essencial
