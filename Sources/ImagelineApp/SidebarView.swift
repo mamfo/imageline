@@ -420,7 +420,7 @@ final class DrawingControlsView: FlippedView {
         self.cleanupSlider = LabeledSliderView(title: "Limpeza", range: LineArtSettings.cleanupRange, step: 0.01) { [weak model] value in
             model?.updateSetting(\.cleanup, to: value)
         }
-        let footnoteText = "Mais detalhe acrescenta pormenores; limpeza remove ruído."
+        let footnoteText = "O detalhe acrescenta grandes traços internos; a limpeza elimina os pequenos."
         self.footnote = makeWrappedLabel(footnoteText, font: uiFont(10.5), color: Palette.faintInk, lineSpacing: 2)
         super.init(frame: .zero)
 

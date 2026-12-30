@@ -3,6 +3,29 @@
 Todas as versões publicadas têm uma tag `vX.Y.Z` e uma release no GitHub com a app
 universal (Apple Silicon + Intel) pronta a transferir.
 
+## [1.3.0] — 2026-12-30
+
+### Alterado — modo Essencial
+
+- **Só contornos principais.** O desenho deixa de ser a rede completa de arestas
+  (que enchia a imagem de ramos e textura) e passa a ser construído a partir de:
+  1. **Silhueta limpa** da máscara de assunto do Vision (corpo/cabeça inteiros,
+     suavizada e sem fechar arestas nos limites da fotografia).
+  2. **Rosto humano** a partir dos pontos faciais do Vision: contorno do rosto,
+     sobrancelhas, olhos em amêndoa, nariz em U e lábios. Se a pessoa usar óculos
+     escuros, os olhos não são desenhados por baixo das lentes.
+  3. **Rosto do animal** a partir do `VNDetectAnimalBodyPoseRequest`: olhos, nariz,
+     boca e interior das orelhas (cães, gatos, leões, leopardos, etc.).
+  4. Até **3 grandes traços internos** por omissão (roupa, cabelo, objetos
+     segurados), escolhidos por tamanho e amplitude e não por textura.
+- O controlo **Detalhe** passa a definir quantos grandes traços internos são
+  acrescentados: **0%** = só silhueta + rosto; **40%** = +3; **100%** = +8.
+- Os traços semânticos (silhueta, rosto humano/animal) são protegidos da poda e
+  nunca contam para o limite de traços internos.
+- As ligações entre estes poucos componentes continuam a ser curvas tangentes ao
+  traço, pelo que o resultado é um único caminho contínuo, sem "paus" retos.
+- Silhueta pré-suavizada (blur ligeiro da máscara) para curvas mais redondas.
+
 ## [1.2.0] — 2026-12-29
 
 ### Corrigido

@@ -19,6 +19,18 @@ public enum SubjectIsolationStatus: Equatable, Sendable {
     case analysisFailed
 }
 
+/// A clean defining stroke detected semantically (for example a face contour,
+/// eyebrow, eye or lip line from Vision face landmarks), in working pixels.
+public struct FeatureStroke: Sendable {
+    public let points: [Vec2]
+    public let closed: Bool
+
+    init(points: [Vec2], closed: Bool) {
+        self.points = points
+        self.closed = closed
+    }
+}
+
 /// Result of the subject-isolation pass. `mask` has one float per working
 /// pixel (row-major, top-left origin): 1 inside the allowed people/animal
 /// region (already expanded slightly to keep fur, hair and outline edges) and
@@ -26,15 +38,32 @@ public enum SubjectIsolationStatus: Equatable, Sendable {
 public struct SubjectAnalysis: Sendable {
     public let width: Int
     public let height: Int
+    /// Expanded mask used to filter edge pixels (keeps fur/hair margins).
     public let mask: [Float]
+    /// Un-expanded foreground probability/union before dilation. Its 0.5
+    /// level set is used to draw the clean outer silhouette.
+    let silhouetteMask: [Float]
+    /// Semantic defining strokes (face contour, brows, eyes, nose, lips).
+    let featureStrokes: [FeatureStroke]
     public let hasPerson: Bool
     public let hasAnimal: Bool
     public let failed: Bool
 
-    init(width: Int, height: Int, mask: [Float], hasPerson: Bool, hasAnimal: Bool, failed: Bool) {
+    init(
+        width: Int,
+        height: Int,
+        mask: [Float],
+        silhouetteMask: [Float]? = nil,
+        featureStrokes: [FeatureStroke] = [],
+        hasPerson: Bool,
+        hasAnimal: Bool,
+        failed: Bool
+    ) {
         self.width = width
         self.height = height
         self.mask = mask
+        self.silhouetteMask = silhouetteMask ?? mask
+        self.featureStrokes = featureStrokes
         self.hasPerson = hasPerson
         self.hasAnimal = hasAnimal
         self.failed = failed
@@ -45,6 +74,7 @@ public struct SubjectAnalysis: Sendable {
             width: width,
             height: height,
             mask: [Float](repeating: 0, count: max(0, width * height)),
+            silhouetteMask: [Float](repeating: 0, count: max(0, width * height)),
             hasPerson: false,
             hasAnimal: false,
             failed: false
@@ -56,6 +86,7 @@ public struct SubjectAnalysis: Sendable {
             width: width,
             height: height,
             mask: [Float](repeating: 0, count: max(0, width * height)),
+            silhouetteMask: [Float](repeating: 0, count: max(0, width * height)),
             hasPerson: false,
             hasAnimal: false,
             failed: true
@@ -302,6 +333,189 @@ enum SubjectDetector {
             }
         }
 
+        // 3b. Human face landmarks: clean, semantic defining strokes for
+        //     frontal faces (jaw line, brows, eyes, nose and lips).
+        var faceFeatureCandidates: [(stroke: FeatureStroke, center: Vec2)] = []
+        if personSignal {
+            let faceRequest = VNDetectFaceLandmarksRequest()
+            if (try? handler.perform([faceRequest])) != nil {
+                let wearsOpaqueGlasses = (classifyRequest.results ?? []).contains { observation in
+                    let identifier = observation.identifier.lowercased()
+                    return observation.confidence >= 0.30
+                        && (identifier.contains("sunglass") || identifier.contains("eyeglass"))
+                }
+
+                for face in faceRequest.results ?? [] {
+                    guard face.confidence >= 0.60, let landmarks = face.landmarks else { continue }
+                    let box = face.boundingBox
+                    guard box.width >= 0.08, box.height >= 0.12, box.width <= 0.98, box.height <= 0.98 else { continue }
+
+                    func workingPoint(_ point: CGPoint) -> Vec2 {
+                        let normalizedX = Double(box.minX + point.x * box.width)
+                        let normalizedY = Double(box.minY + point.y * box.height)
+                        return Vec2(x: normalizedX * Double(width), y: (1.0 - normalizedY) * Double(height))
+                    }
+
+                    let faceCenter = Vec2(x: Double(box.midX) * Double(width), y: (1.0 - Double(box.midY)) * Double(height))
+                    let unit = Double(max(width, height)) / 640.0
+
+                    func rawWorking(_ region: VNFaceLandmarkRegion2D) -> [Vec2] {
+                        region.normalizedPoints.map(workingPoint)
+                    }
+
+                    func addOpen(_ region: VNFaceLandmarkRegion2D?, smooth: Int = 1) {
+                        guard let region, region.pointCount >= 3 else { return }
+                        let rawPoints = rawWorking(region)
+                        let points = CurveFitting.smoothPolyline(rawPoints, iterations: smooth, closed: false)
+                        faceFeatureCandidates.append((FeatureStroke(points: points, closed: false), center: faceCenter))
+                    }
+
+                    func addClosed(_ region: VNFaceLandmarkRegion2D?, smooth: Int = 1) {
+                        guard let region, region.pointCount >= 3 else { return }
+                        let rawPoints = rawWorking(region)
+                        let points = CurveFitting.smoothPolyline(rawPoints, iterations: smooth, closed: true)
+                        faceFeatureCandidates.append((FeatureStroke(points: points, closed: true), center: faceCenter))
+                    }
+
+                    // Eyes are drawn as clean almond ellipses fitted to the
+                    // landmark spread: more legible than tracing six noisy
+                    // landmark points.
+                    func addEye(_ region: VNFaceLandmarkRegion2D?) {
+                        guard let region, region.pointCount >= 3 else { return }
+                        let points = rawWorking(region)
+                        let xs = points.map { $0.x }, ys = points.map { $0.y }
+                        guard let minX = xs.min(), let maxX = xs.max(), let minY = ys.min(), let maxY = ys.max() else { return }
+                        let center = Vec2(x: (minX + maxX) / 2.0, y: (minY + maxY) / 2.0)
+                        let rx = max((maxX - minX) / 2.0 * 1.22, 3.4 * unit)
+                        let ry = max((maxY - minY) / 2.0 * 1.45, 2.4 * unit)
+                        var ring: [Vec2] = []
+                        for sample in 0..<10 {
+                            let angle = Double(sample) / 10.0 * 2.0 * Double.pi
+                            ring.append(Vec2(x: center.x + cos(angle) * rx, y: center.y + sin(angle) * ry))
+                        }
+                        faceFeatureCandidates.append((FeatureStroke(points: ring, closed: true), center: faceCenter))
+                    }
+
+                    addOpen(landmarks.faceContour, smooth: 1)
+                    addOpen(landmarks.leftEyebrow, smooth: 1)
+                    addOpen(landmarks.rightEyebrow, smooth: 1)
+                    if !wearsOpaqueGlasses {
+                        addEye(landmarks.leftEye)
+                        addEye(landmarks.rightEye)
+                    }
+                    // Nose landmarks form a loop around the bridge and base;
+                    // keeping them open yields a natural U-shaped nose line.
+                    addOpen(landmarks.nose, smooth: 1)
+                    addClosed(landmarks.outerLips, smooth: 1)
+                }
+            }
+        }
+
+        // 3c. Animal defining marks from body pose (eyes, nose, inner ears).
+        //     VNDetectAnimalBodyPoseRequest works for dogs, cats, lions,
+        //     leopards and similar quadrupeds.
+        var animalFeatureCandidates: [(stroke: FeatureStroke, center: Vec2)] = []
+        if animalSignal {
+            let poseRequest = VNDetectAnimalBodyPoseRequest()
+            if (try? handler.perform([poseRequest])) != nil {
+                let unit = Double(max(width, height)) / 640.0
+
+                for observation in poseRequest.results ?? [] {
+                    let recognized = (try? observation.recognizedPoints(.all)) ?? [:]
+                    var byName: [String: VNRecognizedPoint] = [:]
+                    for (key, value) in recognized {
+                        byName[key.rawValue.rawValue] = value
+                    }
+                    func joint(_ name: String, minimumConfidence: Float = 0.5) -> CGPoint? {
+                        guard let point = byName[name], point.confidence >= minimumConfidence else { return nil }
+                        return point.location
+                    }
+                    guard let nose = joint("animal_joint_nose") else { continue }
+                    let leftEye = joint("animal_joint_left_eye", minimumConfidence: 0.55)
+                    let rightEye = joint("animal_joint_right_eye", minimumConfidence: 0.55)
+                    guard leftEye != nil || rightEye != nil else { continue }
+
+                    func workingPoint(_ point: CGPoint) -> Vec2 {
+                        Vec2(x: Double(point.x) * Double(width), y: (1.0 - Double(point.y)) * Double(height))
+                    }
+                    func pixelDistance(_ a: CGPoint, _ b: CGPoint) -> Double {
+                        hypot(Double(a.x - b.x) * Double(width), Double(a.y - b.y) * Double(height))
+                    }
+
+                    var scale: Double
+                    if let leftEye, let rightEye {
+                        scale = pixelDistance(leftEye, rightEye)
+                    } else if let eye = leftEye ?? rightEye {
+                        scale = 2.0 * pixelDistance(eye, nose)
+                    } else {
+                        scale = 30.0 * unit
+                    }
+                    scale = max(scale, 12.0 * unit)
+                    // Tiny faces would turn into unreadable blobs once the
+                    // stroke is printed; leave them to the silhouette and
+                    // salient interior contours instead.
+                    guard scale >= 55.0 * unit else { continue }
+
+                    let eyeRadius = min(max(scale * 0.075, 7.5 * unit), 12.5 * unit)
+                    let noseRadius = min(max(scale * 0.070, 7.5 * unit), 12.5 * unit)
+                    let noseCenter = workingPoint(nose)
+
+                    for eye in [leftEye, rightEye].compactMap({ $0 }) {
+                        let center = workingPoint(eye)
+                        var ring: [Vec2] = []
+                        for sample in 0..<8 {
+                            let angle = Double(sample) / 8.0 * 2.0 * Double.pi
+                            ring.append(
+                                Vec2(
+                                    x: center.x + cos(angle) * eyeRadius * 1.15,
+                                    y: center.y + sin(angle) * eyeRadius * 0.85
+                                )
+                            )
+                        }
+                        let smooth = CurveFitting.smoothPolyline(ring, iterations: 1, closed: true)
+                        animalFeatureCandidates.append((FeatureStroke(points: smooth, closed: true), center: noseCenter))
+                    }
+
+                    let noseShape: [(Double, Double)] = [
+                        (-1.0, -0.55), (-0.55, -0.85), (0.55, -0.85), (1.0, -0.55),
+                        (0.72, 0.35), (0.0, 0.82), (-0.72, 0.35)
+                    ]
+                    let nosePoints = noseShape.map { shape in
+                        Vec2(
+                            x: noseCenter.x + shape.0 * noseRadius,
+                            y: noseCenter.y + shape.1 * noseRadius * 0.8
+                        )
+                    }
+                    let smoothNose = CurveFitting.smoothPolyline(nosePoints, iterations: 2, closed: true)
+                    animalFeatureCandidates.append((FeatureStroke(points: smoothNose, closed: true), center: noseCenter))
+
+                    // Small mouth arc beneath the nose helps the animal face read.
+                    let mouthShape: [(Double, Double)] = [
+                        (-1.0, 0.95), (-0.55, 1.38), (0.0, 1.12), (0.55, 1.38), (1.0, 0.95)
+                    ]
+                    let mouthPoints = mouthShape.map { shape in
+                        Vec2(
+                            x: noseCenter.x + shape.0 * noseRadius * 1.25,
+                            y: noseCenter.y + shape.1 * noseRadius
+                        )
+                    }
+                    let smoothMouth = CurveFitting.smoothPolyline(mouthPoints, iterations: 1, closed: false)
+                    animalFeatureCandidates.append((FeatureStroke(points: smoothMouth, closed: false), center: noseCenter))
+
+                    for side in ["left", "right"] {
+                        guard let bottom = joint("animal_joint_\(side)_ear_bottom", minimumConfidence: 0.45),
+                              let middle = joint("animal_joint_\(side)_ear_middle", minimumConfidence: 0.42),
+                              let top = joint("animal_joint_\(side)_ear_top", minimumConfidence: 0.45) else { continue }
+                        let points = [workingPoint(bottom), workingPoint(middle), workingPoint(top)]
+                        let span = points[0].distance(to: points[2])
+                        if span >= 9.0 * unit {
+                            animalFeatureCandidates.append((FeatureStroke(points: points, closed: false), center: noseCenter))
+                        }
+                    }
+                }
+            }
+        }
+
         // 4. Keep only people/animal instances.
         let pixelCount = width * height
         var combined = [Float](repeating: 0, count: pixelCount)
@@ -403,10 +617,21 @@ enum SubjectDetector {
         let radius = max(3, Int((Double(max(width, height)) * 0.016).rounded()))
         let expanded = dilate(binary, width: width, height: height, radius: radius)
 
+        var featureStrokes: [FeatureStroke] = []
+        for candidate in faceFeatureCandidates + animalFeatureCandidates {
+            let cx = Int(candidate.center.x.rounded())
+            let cy = Int(candidate.center.y.rounded())
+            if cx >= 0, cy >= 0, cx < width, cy < height, combined[cy * width + cx] > 0.35 {
+                featureStrokes.append(candidate.stroke)
+            }
+        }
+
         return SubjectAnalysis(
             width: width,
             height: height,
             mask: expanded,
+            silhouetteMask: combined,
+            featureStrokes: featureStrokes,
             hasPerson: personSignal,
             hasAnimal: animalSignal,
             failed: false

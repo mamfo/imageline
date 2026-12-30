@@ -264,14 +264,96 @@ public enum LineArtist {
         }
 
         let focusKind = activeAnalysis?.focusKind ?? SubjectFocusKind.none
-        if let analysis = activeAnalysis {
-            for index in 0..<skeleton.mask.count where skeleton.mask[index] != 0 {
-                if analysis.mask[index] <= 0.5 {
-                    skeleton.mask[index] = 0
-                }
+        var protectedMask: [Bool]?
+        var interiorLimit: Int?
+        var minimumInteriorLength: Double?
+
+        if let analysis = activeAnalysis,
+           analysis.width == workingWidth,
+           analysis.height == workingHeight {
+            let pixelCount = workingWidth * workingHeight
+            let unit = workingLongSide / 640.0
+            // A light blur of the soft foreground mask rounds pixel stair-steps
+            // and small segmentation nicks before the outer boundary is taken.
+            let softMask = ImageProcessor.gaussianBlur(
+                analysis.silhouetteMask,
+                width: workingWidth,
+                height: workingHeight,
+                sigma: 1.25 * unit
+            )
+            var inside = [UInt8](repeating: 0, count: pixelCount)
+            for index in 0..<pixelCount where softMask[index] > 0.42 {
+                inside[index] = 1
             }
-            if skeleton.pixelCount == 0 {
-                return emptyResult(reason: .noEdgesFound, focusKind: focusKind)
+            let boundary = silhouetteBoundary(from: inside, width: workingWidth, height: workingHeight)
+
+            if boundary.contains(where: { $0 != 0 }) {
+                // Essential mode: the silhouette comes from the clean Vision
+                // mask. Canny edges only contribute a handful of large interior
+                // "defining" strokes, well inside the silhouette.
+                let coreRadius = max(3, Int((5.0 * unit).rounded()))
+                let interiorCore = erodeMask(inside, width: workingWidth, height: workingHeight, radius: coreRadius)
+
+                // Semantic defining strokes (face contour, brows, eyes, nose,
+                // lips). They are rasterized separately so Canny pixels can be
+                // kept away from them and never merge into their components.
+                var featureMask = [UInt8](repeating: 0, count: pixelCount)
+                var featureProtected = [Bool](repeating: false, count: pixelCount)
+                for stroke in analysis.featureStrokes {
+                    rasterizeStroke(
+                        stroke,
+                        into: &featureMask,
+                        protected: &featureProtected,
+                        width: workingWidth,
+                        height: workingHeight
+                    )
+                }
+
+                var combined = boundary
+                for index in 0..<pixelCount where skeleton.mask[index] != 0 {
+                    guard analysis.mask[index] > 0.5, interiorCore[index] != 0 else { continue }
+                    // Leave a one-pixel clearance around semantic feature strokes.
+                    let x = index % workingWidth
+                    let y = index / workingWidth
+                    var nearFeature = false
+                    for dy in -1...1 where !nearFeature {
+                        let yy = y + dy
+                        guard yy >= 0, yy < workingHeight else { continue }
+                        for dx in -1...1 {
+                            let xx = x + dx
+                            guard xx >= 0, xx < workingWidth else { continue }
+                            if featureMask[yy * workingWidth + xx] != 0 {
+                                nearFeature = true
+                                break
+                            }
+                        }
+                    }
+                    if !nearFeature {
+                        combined[index] = 1
+                    }
+                }
+                for index in 0..<pixelCount where featureMask[index] != 0 {
+                    combined[index] = 1
+                }
+                var protected = [Bool](repeating: false, count: pixelCount)
+                for index in 0..<pixelCount {
+                    protected[index] = boundary[index] != 0 || featureProtected[index]
+                }
+                skeleton.mask = combined
+                protectedMask = protected
+                let detail = clamped.detail
+                interiorLimit = detail <= 0.02 ? 0 : max(1, Int((detail * 7.5).rounded()))
+                minimumInteriorLength = 30.0 * unit
+            } else {
+                // Fallback: at least keep the old subject-mask filtering.
+                for index in 0..<skeleton.mask.count where skeleton.mask[index] != 0 {
+                    if analysis.mask[index] <= 0.5 {
+                        skeleton.mask[index] = 0
+                    }
+                }
+                if skeleton.pixelCount == 0 {
+                    return emptyResult(reason: .noEdgesFound, focusKind: focusKind)
+                }
             }
         }
 
@@ -280,7 +362,10 @@ public enum LineArtist {
             detail: clamped.detail,
             smoothness: clamped.smoothness,
             cleanup: clamped.cleanup,
-            workingLongSide: workingLongSide
+            workingLongSide: workingLongSide,
+            protectedMask: protectedMask,
+            interiorComponentLimit: interiorLimit,
+            minimumInteriorLength: minimumInteriorLength
         ) else {
             return emptyResult(reason: .tracingFailed, focusKind: focusKind)
         }
@@ -302,5 +387,109 @@ public enum LineArtist {
             emptyReason: .none,
             focusKind: focusKind
         )
+    }
+
+    // MARK: - Essential-contour helpers
+
+    /// One-pixel boundary of a binary mask: inside pixels with at least one
+    /// 4-neighbour outside (or touching the canvas border).
+    private static func silhouetteBoundary(from inside: [UInt8], width: Int, height: Int) -> [UInt8] {
+        var boundary = [UInt8](repeating: 0, count: width * height)
+        for y in 0..<height {
+            let row = y * width
+            for x in 0..<width {
+                let index = row + x
+                guard inside[index] != 0 else { continue }
+                // Canvas borders are deliberately not treated as outline:
+                // when the subject is cropped by the photo edge the contour
+                // stays open instead of drawing a straight frame-like line.
+                let touchesOutside = (x > 0 && inside[index - 1] == 0)
+                    || (x + 1 < width && inside[index + 1] == 0)
+                    || (y > 0 && inside[index - width] == 0)
+                    || (y + 1 < height && inside[index + width] == 0)
+                if touchesOutside {
+                    boundary[index] = 1
+                }
+            }
+        }
+        return boundary
+    }
+
+    /// Draws a thin (1 px) digital stroke for a semantic feature polyline.
+    private static func rasterizeStroke(
+        _ stroke: FeatureStroke,
+        into mask: inout [UInt8],
+        protected: inout [Bool],
+        width: Int,
+        height: Int
+    ) {
+        guard stroke.points.count >= 2 else { return }
+
+        func point(_ value: Vec2) -> (Int, Int) {
+            let x = min(max(Int(value.x.rounded()), 0), width - 1)
+            let y = min(max(Int(value.y.rounded()), 0), height - 1)
+            return (x, y)
+        }
+
+        func plot(_ point: (Int, Int)) {
+            let index = point.1 * width + point.0
+            mask[index] = 1
+            protected[index] = true
+        }
+
+        func line(from start: (Int, Int), to end: (Int, Int)) {
+            let dx = end.0 - start.0
+            let dy = end.1 - start.1
+            let steps = max(abs(dx), abs(dy), 1)
+            for step in 0...steps {
+                let t = Double(step) / Double(steps)
+                let x = min(max(Int((Double(start.0) + Double(dx) * t).rounded()), 0), width - 1)
+                let y = min(max(Int((Double(start.1) + Double(dy) * t).rounded()), 0), height - 1)
+                plot((x, y))
+            }
+        }
+
+        let converted = stroke.points.map(point)
+        for index in 0..<(converted.count - 1) {
+            line(from: converted[index], to: converted[index + 1])
+        }
+        if stroke.closed, let first = converted.first, let last = converted.last {
+            line(from: last, to: first)
+        }
+    }
+
+    /// Square (Chebyshev) erosion of a binary mask, separable in two passes.
+    private static func erodeMask(_ mask: [UInt8], width: Int, height: Int, radius: Int) -> [UInt8] {
+        guard radius > 0 else { return mask }
+        var horizontal = [UInt8](repeating: 0, count: mask.count)
+        for y in 0..<height {
+            let row = y * width
+            for x in 0..<width {
+                guard mask[row + x] != 0 else { continue }
+                let low = max(0, x - radius)
+                let high = min(width - 1, x + radius)
+                var allInside = true
+                for xx in low...high where mask[row + xx] == 0 {
+                    allInside = false
+                    break
+                }
+                horizontal[row + x] = allInside ? 1 : 0
+            }
+        }
+        var output = [UInt8](repeating: 0, count: mask.count)
+        for y in 0..<height {
+            for x in 0..<width {
+                guard horizontal[y * width + x] != 0 else { continue }
+                let low = max(0, y - radius)
+                let high = min(height - 1, y + radius)
+                var allInside = true
+                for yy in low...high where horizontal[yy * width + x] == 0 {
+                    allInside = false
+                    break
+                }
+                output[y * width + x] = allInside ? 1 : 0
+            }
+        }
+        return output
     }
 }

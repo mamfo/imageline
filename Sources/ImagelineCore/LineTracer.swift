@@ -62,20 +62,47 @@ enum LineTracer {
         detail: Double,
         smoothness: Double,
         cleanup: Double,
-        workingLongSide: Double
+        workingLongSide: Double,
+        protectedMask: [Bool]? = nil,
+        interiorComponentLimit: Int? = nil,
+        minimumInteriorLength: Double? = nil
     ) -> TraceResult? {
         let unit = max(0.25, workingLongSide / 640.0)
 
         guard let pixelGraph = buildPixelGraph(skeleton) else { return nil }
         let n = pixelGraph.xs.count
         let minLoop = max(5, Int(((10.0 + 14.0 * cleanup) * unit).rounded()))
-        let rawChains = traceRawChains(xs: pixelGraph.xs, ys: pixelGraph.ys, adj: pixelGraph.adj, minLoop: minLoop)
+        var protectedPixels: [Bool]?
+        if let protectedMask {
+            let gridWidth = skeleton.width
+            var flags = [Bool](repeating: false, count: n)
+            for pixel in 0..<n {
+                let gridIndex = pixelGraph.ys[pixel] * gridWidth + pixelGraph.xs[pixel]
+                if gridIndex >= 0, gridIndex < protectedMask.count, protectedMask[gridIndex] {
+                    flags[pixel] = true
+                }
+            }
+            protectedPixels = flags
+        }
+        let rawChains = traceRawChains(
+            xs: pixelGraph.xs,
+            ys: pixelGraph.ys,
+            adj: pixelGraph.adj,
+            minLoop: minLoop,
+            protectedPixels: protectedPixels
+        )
         debugLog("pixels=\(n) rawChains=\(rawChains.count)")
         guard !rawChains.isEmpty else { return nil }
 
         let pruneLength = (12.0 + 26.0 * cleanup) * unit
         let minComponent = (14.0 + 50.0 * cleanup) * unit
-        let chains = pruneChains(rawChains, pixelCount: n, pruneLength: pruneLength, minComponent: minComponent)
+        let chains = pruneChains(
+            rawChains,
+            pixelCount: n,
+            pruneLength: pruneLength,
+            minComponent: minComponent,
+            protectedPixels: protectedPixels
+        )
         debugLog("pruned=\(chains.count) pruneLength=\(pruneLength) minComponent=\(minComponent)")
         guard !chains.isEmpty else { return nil }
 
@@ -83,8 +110,80 @@ enum LineTracer {
         // skeleton neighbour are free line ends; bridges prefer joining ends,
         // where a connector reads as a continuation of the stroke.
         let leafPixels = (0..<n).filter { pixelGraph.adj[$0].count == 1 }
-        let componentsInfo = buildComponents(chains: chains, pixelCount: n, endpoints: leafPixels)
+        var componentsInfo = buildComponents(chains: chains, pixelCount: n, endpoints: leafPixels)
         guard !componentsInfo.components.isEmpty else { return nil }
+
+        // Essential-contour selection: components touching the protected mask
+        // (the clean subject silhouette) are always kept. From the remaining
+        // interior components only the largest, widest-spanning "defining"
+        // strokes are kept, capped by `interiorComponentLimit`.
+        var tracingChains = chains
+        if let protectedMask, let interiorLimit = interiorComponentLimit {
+            let gridWidth = skeleton.width
+            let minimumLength = minimumInteriorLength ?? (30.0 * unit)
+            var keepComponent = [Bool](repeating: false, count: componentsInfo.components.count)
+            var protectedFound = 0
+            var candidates: [(index: Int, score: Double)] = []
+
+            for (componentIndex, component) in componentsInfo.components.enumerated() {
+                var isProtected = false
+                for pixel in component {
+                    let gridIndex = pixelGraph.ys[pixel] * gridWidth + pixelGraph.xs[pixel]
+                    if gridIndex >= 0, gridIndex < protectedMask.count, protectedMask[gridIndex] {
+                        isProtected = true
+                        break
+                    }
+                }
+                if isProtected {
+                    keepComponent[componentIndex] = true
+                    protectedFound += 1
+                    continue
+                }
+
+                let length = componentsInfo.componentLengths[componentIndex]
+                guard length >= minimumLength else { continue }
+
+                var minX = Int.max, maxX = Int.min, minY = Int.max, maxY = Int.min
+                for pixel in component {
+                    let x = pixelGraph.xs[pixel], y = pixelGraph.ys[pixel]
+                    if x < minX { minX = x }
+                    if x > maxX { maxX = x }
+                    if y < minY { minY = y }
+                    if y > maxY { maxY = y }
+                }
+                let span = hypot(Double(maxX - minX + 1), Double(maxY - minY + 1)) / max(workingLongSide, 1)
+                let score = length * (0.55 + 0.9 * span)
+                candidates.append((componentIndex, score))
+            }
+
+            candidates.sort { $0.score > $1.score }
+            if interiorLimit > 0 {
+                for candidate in candidates.prefix(interiorLimit) {
+                    keepComponent[candidate.index] = true
+                }
+            }
+
+            if protectedFound > 0 {
+                var keepPixel = [Bool](repeating: false, count: n)
+                for componentIndex in 0..<componentsInfo.components.count where keepComponent[componentIndex] {
+                    for pixel in componentsInfo.components[componentIndex] {
+                        keepPixel[pixel] = true
+                    }
+                }
+                let filtered = chains.filter { chain in
+                    guard let first = chain.pixels.first else { return false }
+                    return keepPixel[first]
+                }
+                if !filtered.isEmpty {
+                    tracingChains = filtered
+                }
+            }
+
+            if tracingChains.count != chains.count {
+                componentsInfo = buildComponents(chains: tracingChains, pixelCount: n, endpoints: leafPixels)
+                guard !componentsInfo.components.isEmpty else { return nil }
+            }
+        }
 
         // Prim's algorithm over the complete graph of components, where the
         // weight between two components is the distance between their closest
@@ -103,7 +202,7 @@ enum LineTracer {
         let epsilon = 0.50 + 0.50 * smoothing
         debugLog("components=\(componentsInfo.components.count) bridges=\(bridges.count)")
         let attachmentResult = splitChains(
-            chains: chains,
+            chains: tracingChains,
             pixelCount: n,
             xs: pixelGraph.xs,
             ys: pixelGraph.ys,
@@ -223,7 +322,13 @@ enum LineTracer {
 
     // MARK: Chain extraction
 
-    private static func traceRawChains(xs: [Int], ys: [Int], adj: [[Int]], minLoop: Int) -> [RawChain] {
+    private static func traceRawChains(
+        xs: [Int],
+        ys: [Int],
+        adj: [[Int]],
+        minLoop: Int,
+        protectedPixels: [Bool]?
+    ) -> [RawChain] {
         let n = adj.count
         let isKey = adj.map { $0.count != 2 }
         var used = Set<Int64>()
@@ -282,7 +387,8 @@ enum LineTracer {
                     current = next
                 }
 
-                if pixels.count >= minLoop {
+                let hasProtected = protectedPixels.map { flags in pixels.contains { flags[$0] } } ?? false
+                if pixels.count >= minLoop || hasProtected {
                     chains.append(RawChain(u: start, v: start, pixels: pixels, closed: true))
                 }
             }
@@ -297,9 +403,14 @@ enum LineTracer {
         _ input: [RawChain],
         pixelCount: Int,
         pruneLength: Double,
-        minComponent: Double
+        minComponent: Double,
+        protectedPixels: [Bool]?
     ) -> [RawChain] {
         let chains = input
+        func isProtected(_ chain: RawChain) -> Bool {
+            guard let protectedPixels else { return false }
+            return chain.pixels.contains { protectedPixels[$0] }
+        }
         var alive = [Bool](repeating: true, count: chains.count)
         var nodeEdges = [[Int]](repeating: [], count: pixelCount)
 
@@ -325,6 +436,7 @@ enum LineTracer {
             rebuildAdjacency()
             for index in 0..<chains.count where alive[index] {
                 let chain = chains[index]
+                if isProtected(chain) { continue }
                 if chain.closed {
                     // Tiny self-loops hanging off a junction read as bubbles
                     // or ticks rather than useful detail.
@@ -357,6 +469,7 @@ enum LineTracer {
             visited[seed] = true
             var componentEdges: [Int] = []
             var totalLength = 0.0
+            var componentHasProtected = false
 
             while let node = stack.popLast() {
                 for edgeIndex in nodeEdges[node] where alive[edgeIndex] {
@@ -365,6 +478,7 @@ enum LineTracer {
                         componentEdges.append(edgeIndex)
                         let chain = chains[edgeIndex]
                         totalLength += chain.closed ? Double(chain.pixels.count) : chain.graphLength
+                        if isProtected(chain) { componentHasProtected = true }
                     }
                     let chain = chains[edgeIndex]
                     let other = chain.u == node ? chain.v : chain.u
@@ -375,7 +489,7 @@ enum LineTracer {
                 }
             }
 
-            if totalLength >= minComponent {
+            if totalLength >= minComponent || componentHasProtected {
                 for edgeIndex in componentEdges {
                     keep[edgeIndex] = true
                     included[edgeIndex] = false
